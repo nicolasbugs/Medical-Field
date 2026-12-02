@@ -1,0 +1,32 @@
+{
+  "description": "Verificação de entrega do Medical-Field",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/scripts/guard-git-verification.mjs\"",
+            "commandWindows": "$project = git rev-parse --show-toplevel; if ($LASTEXITCODE -eq 0) { node (Join-Path $project 'scripts/guard-git-verification.mjs') }",
+            "timeout": 10,
+            "statusMessage": "Preservando os hooks do Git"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/scripts/check-delivery.mjs\" --hook",
+            "commandWindows": "$project = git rev-parse --show-toplevel; if ($LASTEXITCODE -eq 0) { node (Join-Path $project 'scripts/check-delivery.mjs') --hook }",
+            "timeout": 10,
+            "statusMessage": "Conferindo diff e casos de uso"
+          }
+        ]
+      }
+    ]
+  }
+}

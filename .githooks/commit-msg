@@ -1,0 +1,17 @@
+#!/bin/sh
+
+message=$(git stripspace --strip-comments < "$1") || exit 1
+subject=$(printf '%s\n' "$message" | sed -n '1p')
+status=0
+
+if printf '%s\n' "$subject" | grep -Eiq '(^|[^[:alnum:]_])and([^[:alnum:]_]|$)'; then
+    printf '%s\n' 'Assunto com "and". Se ele juntar duas mudancas, prepare dois commits com staging separado.' >&2
+    status=1
+fi
+
+if printf '%s\n' "$message" | grep -Eiq '^[[:space:]]*co-authored-by[[:space:]]*:'; then
+    printf '%s\n' 'Remova o trailer Co-authored-by da mensagem de commit.' >&2
+    status=1
+fi
+
+exit "$status"

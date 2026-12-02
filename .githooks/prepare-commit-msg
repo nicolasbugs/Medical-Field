@@ -1,0 +1,19 @@
+#!/bin/sh
+
+root=$(git rev-parse --show-toplevel) || exit 1
+identity_file="$root/.githooks/identity.conf"
+name=$(git config --file "$identity_file" --get identity.name) || exit 1
+email=$(git config --file "$identity_file" --get identity.email) || exit 1
+expected="$name <$email>"
+author=$(git var GIT_AUTHOR_IDENT) || exit 1
+committer=$(git var GIT_COMMITTER_IDENT) || exit 1
+
+if [ "${author%>*}>" != "$expected" ]; then
+    printf '%s\n' "Autor do commit deve ser $expected." >&2
+    exit 1
+fi
+
+if [ "${committer%>*}>" != "$expected" ]; then
+    printf '%s\n' "Committer deve ser $expected." >&2
+    exit 1
+fi
