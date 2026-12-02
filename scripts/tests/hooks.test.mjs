@@ -30,7 +30,9 @@ function fixture(context) {
   gitOk('config', 'user.email', 'fixture@example.test')
   gitOk('config', 'commit.gpgsign', 'false')
   gitOk('config', 'core.hooksPath', '.githooks')
-  for (const path of ['.githooks/commit-msg', '.githooks/pre-commit', 'scripts/check-tests.mjs']) {
+  const paths = ['.githooks/commit-msg', '.githooks/pre-commit', 'scripts/check-tests.mjs']
+  if (existsSync(new URL('../check-utf8.mjs', import.meta.url))) paths.push('scripts/check-utf8.mjs')
+  for (const path of paths) {
     const target = join(root, path)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(new URL(`../../${path}`, import.meta.url), target)
@@ -74,6 +76,30 @@ test('commit requires the designated author and committer', (context) => {
   gitOk('commit', '--allow-empty', '-m', 'Keep user identity')
   const identity = git('log', '-1', '--format=%an <%ae>%n%cn <%ce>')
   assert.equal(identity.stdout.trim(), 'Fixture <fixture@example.test>\nFixture <fixture@example.test>')
+})
+
+test('pre-commit validates the encoding of staged text files', (context) => {
+  const { git, gitOk, write } = fixture(context)
+  const path = 'docs/acentuação.md'
+  const validText = 'Aferição e pressão.\n'
+  for (const invalidText of [
+    Buffer.from(validText, 'utf16le'),
+    Buffer.from([0x41, 0x00, 0x42]),
+    Buffer.from([0x63, 0x61, 0x66, 0xe9]),
+  ]) {
+    write(path, invalidText)
+    gitOk('add', '--', path)
+    write(path, validText)
+    const result = git('commit', '-m', 'Add field notes')
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /UTF-8/)
+    assert.ok(result.stderr.includes(path), result.stderr)
+  }
+
+  write('.gitattributes', '*.bin -text\n')
+  write('sample.bin', Buffer.from([0x00, 0xff]))
+  gitOk('add', '--', path, '.gitattributes', 'sample.bin')
+  gitOk('commit', '-m', 'Add encoded fixture')
 })
 
 test('Codex rejects common Git verification bypasses', (context) => {

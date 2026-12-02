@@ -27,6 +27,8 @@
 - Comprove interfaces no navegador ou dispositivo alvo e contratos contra a resposta real da API. Para alterações offline, teste reinício sem conexão e repetição após queda de rede.
 - Atualize o [catálogo de casos de uso](docs/DIAGRAMS/USE-CASE.md) ao entregar um fluxo. Preserve a distinção entre requisitos planejados e comportamento exercitado.
 - Faça um commit por mudança. O assunto deve ficar sem a palavra `and` e a mensagem sem o trailer `Co-authored-by`. Se o assunto juntar duas mudanças, separe o staging e faça dois commits.
+- Grave os arquivos de texto em UTF-8 e mantenha binários identificados pelo atributo `-text` no Git.
+- Peça autorização explícita antes de atualizar a branch `main` local ou remota.
 - Preserve as alterações de outras pessoas. Faça operações no GitHub dentro do escopo autorizado pelo usuário.
 
 Consulte [automação do Codex](docs/CODEX.md) para os perfis, skills e verificações do repositório.

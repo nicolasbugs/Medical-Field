@@ -29,6 +29,8 @@ O `prepare-commit-msg` exige a identidade de `nicolasbugs` no autor e no committ
 
 O `commit-msg` lê a mensagem efetiva do Git. Recusa a palavra inteira `and` no assunto, inclusive em maiúsculas, e o trailer `Co-authored-by` na mensagem. Quando houver duas mudanças, separe-as no staging e escreva um assunto para cada commit.
 
+O `pre-commit` lê os bytes no staging e bloqueia texto com UTF-8 inválido ou bytes nulos antes de executar a suíte. Para corrigir, salve o arquivo em UTF-8 e execute `git add` novamente. Arquivos genuinamente binários devem ser declarados com `-text` em `.gitattributes`. Execute `node scripts/check-utf8.mjs` na raiz com o staging preparado para conferir antes do commit.
+
 ## Testes obrigatórios
 
 Siga a [skill de TDD](../.agents/skills/ciclo-tdd/SKILL.md) para cada implementação ou correção. Registre RED e GREEN pelo mesmo comportamento e execute a suíte completa antes de solicitar revisão.

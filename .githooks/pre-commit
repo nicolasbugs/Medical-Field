@@ -1,3 +1,4 @@
 #!/bin/sh
 
+node scripts/check-utf8.mjs || exit $?
 exec node scripts/check-tests.mjs --staged
