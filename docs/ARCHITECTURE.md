@@ -40,7 +40,7 @@ O enunciado exige três APIs autônomas em linguagens diferentes. A proposta re�
 
 | Componente | Base do desenho |
 | --- | --- |
-| Cliente de campo | PWA responsiva em React, TypeScript e Vite. IndexedDB para dados e fila local. Service worker para carregar a interface offline depois do primeiro acesso. |
+| Cliente de campo | PWA para tablet Android em React, TypeScript e Vite. IndexedDB para dados e fila local. Service worker para carregar a interface offline depois do primeiro acesso. |
 | Portal | React, TypeScript e Vite, com navegação e permissões próprias. |
 | Serviços | Identidade em TypeScript/Fastify, clínico e sincronização em Go/Gin, documentos em Python/FastAPI. |
 | Persistência central | PostgreSQL com isolamento por serviço. |
@@ -113,11 +113,11 @@ Medical-Field/
 
 1. O cliente cria o UUID do registro e o ID da operação. Persiste a alteração e a outbox na mesma transação.
 2. Quando a rede e a sessão permitem, envia as operações pendentes na ordem das dependências. O botão de simulação controla o envio de rede sem interromper o acesso local.
-3. O servidor grava o efeito, a auditoria da alteração e a chave de idempotência na mesma transação. Uma tentativa repetida com a mesma operação e o mesmo conteúdo recebe o resultado original.
-4. O cliente confirma a operação somente após receber o resultado. Na leitura incremental, aplica as mudanças e atualiza o cursor na mesma transação local.
-5. Se a revisão esperada divergir, o servidor retorna conflito. O cliente preserva a operação e indica que a alteração precisa de revisão. Campos clínicos concorrentes exigem resolução explícita com trilha de auditoria.
+3. O servidor grava o efeito, a auditoria da alteração e o recibo na mesma transação. Uma tentativa repetida com a mesma operação e o mesmo conteúdo recebe o resultado original.
+4. O cliente confirma a operação após receber o resultado. Ao receber dados de apoio, atualiza o catálogo local com a lista completa fornecida pela API.
+5. Se a versão esperada divergir, o servidor mantém o registro confirmado e registra o conflito. O cliente preserva a alteração local pendente e indica que ela precisa de revisão.
 
-O primeiro login depende da rede. A política de sessão local e o comportamento após expiração ainda precisam ser definidos e exercitados na demonstração. Cada API valida identidade e permissões. A rota de login permite credenciais sem token e também gera log de acesso. Veja [ordem, versões e recebimento](DATA-MODEL.md#contrato-entre-os-bancos).
+O socorrista autentica com rede antes de usar o modo offline. A PWA mantém os registros e as pendências após reabrir. Se o servidor exigir novo login, o envio aguarda a autenticação. Cada API valida identidade e permissões. A rota de login recebe credenciais e também gera log de acesso. [Contrato entre os bancos](DATA-MODEL.md#contrato-entre-os-bancos)
 
 ## Padrões de projeto
 
@@ -126,10 +126,10 @@ Adotamos os três padrões sugeridos no enunciado e três de livre escolha. Cada
 | ID | Padrão | Local na estrutura e aplicação | Evidência para a apresentação |
 | --- | --- | --- | --- |
 | PP-01 | Repository | Em `apps/field/src/storage/`, o caso de uso depende de um contrato de repositório. A implementação local encapsula o IndexedDB. A integração remota usa a API clínica. | Criar e consultar pela interface sem rede e mostrar o repositório acionado. |
-| PP-02 | Strategy | Em `services/clinical/internal/`, a sincronização escolhe uma estratégia conforme o tipo de alteração. Uma pode combinar campos independentes. Para campos clínicos concorrentes, outra preserva as versões para revisão. | Exercitar as duas decisões, mostrando mesclagem permitida e conflito que exige revisão. |
+| PP-02 | Strategy | Em `services/clinical/internal/`, a sincronização usa uma política de concorrência que compara versões e mantém a confirmada quando a atualização está desatualizada. | Enviar uma atualização com versão antiga e verificar o conflito auditado e a alteração local preservada. |
 | PP-03 | Observer | Em `apps/field/src/sync/`, o coordenador observa a rede e o simulador. A volta ao modo online dispara uma tentativa de envio. | Gravar offline, voltar ao modo online e ver a fila iniciar o envio. |
 | PP-04 | Command | Em `apps/field/src/sync/` e `services/clinical/internal/`, cada alteração vira um comando com tipo, payload e ID estável. O serviço o despacha para o caso de uso correspondente. | Reenviar o comando após uma perda de resposta e confirmar um único efeito. |
 | PP-05 | Adapter | Em `services/documents/app/`, um adaptador implementa o contrato de envio usando SMTP. O caso de uso chama o contrato de e-mail. | Substituir o adaptador por um dublê no teste unitário e usar o capturador SMTP na demonstração. |
-| PP-06 | Facade | Em `services/documents/app/`, a fachada oferece baixar e enviar ficha. Ela coordena a revisão autorizada, a geração do PDF e o registro do resultado. | Baixar e enviar pelo portal e conferir que ambas as ações usam a mesma revisão. |
+| PP-06 | Facade | Em `services/documents/app/`, a fachada oferece baixar e enviar ficha. Ela coordena a consulta do atendimento confirmado, a geração do PDF e o registro do resultado. | Baixar a ficha pelo portal e conferir o PDF recebido em anexo para o mesmo atendimento. |
 
 Transactional Outbox mantém o dado local e o comando pendente na mesma transação. Middleware aplica autenticação e registra a auditoria HTTP em cada serviço. Esses mecanismos complementam os seis padrões da tabela.

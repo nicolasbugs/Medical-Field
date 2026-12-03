@@ -75,9 +75,9 @@ flowchart LR
     register -. include .-> save
 ```
 
-- **Precondição.** Cliente disponível e sessão de campo habilitada conforme a política de acesso local.
+- **Precondição.** PWA disponível e socorrista autenticado enquanto havia conexão.
 - **Fluxo principal.** O socorrista vincula pessoa e prontuário, registra a ocorrência, aferições, Glasgow, triagem e medicamentos administrados conforme o atendimento. O cliente confirma cada alteração após a transação local.
-- **Exceções.** Identificação incompleta pode usar cadastro provisório. Uma falha de armazenamento mantém o rascunho visível e indica que ainda não foi salvo.
+- **Exceções.** Identificação incompleta permite usar cadastro provisório e finalizar a ficha. Um profissional autorizado pode completar a identificação pelo tablet ou pelo portal. Uma falha de armazenamento mantém o rascunho visível e indica que ainda não foi salvo.
 
 ## UC-04 · Sincronizar dados de campo
 
@@ -87,22 +87,20 @@ flowchart LR
     subgraph sync["Medical-Field · sincronização"]
         synchronize(["Sincronizar após reconexão ou solicitação"])
         push(["Enviar operações em ordem"])
-        pull(["Receber alterações e catálogos"])
+        pull(["Receber a lista de medicamentos"])
         receipt(["Reaproveitar resultado em reenvio"])
-        resolve(["Aplicar a estratégia de conflito"])
-        conflict(["Encaminhar conflito para revisão"])
+        conflict(["Registrar conflito e preservar alteração pendente"])
     end
     responder --- synchronize
     synchronize -. include .-> push
     synchronize -. include .-> pull
     push -->|operação repetida| receipt
-    push -->|revisão divergente| resolve
-    resolve -->|mesclagem indisponível| conflict
+    push -->|versão divergente| conflict
 ```
 
 - **Precondição.** Rede efetiva disponível e autorização para sincronizar.
-- **Fluxo principal.** O cliente envia pendências em ordem, aplica as confirmações e recebe mudanças e catálogos. Medicamentos inseridos no banco podem aparecer no próximo recebimento do catálogo.
-- **Exceções.** Perda de resposta mantém a operação com o mesmo ID. Uma revisão divergente aciona a estratégia de conflito. Se a mesclagem não for autorizada, o serviço preserva as versões e as operações dependentes aguardam. Sessão expirada mantém a fila para depois do login.
+- **Fluxo principal.** O cliente envia pendências em ordem, aplica as confirmações e atualiza a lista completa de medicamentos. O catálogo inclui os medicamentos inseridos diretamente no banco.
+- **Exceções.** Perda de resposta mantém a operação com o mesmo ID. Se a versão divergir, a API mantém o registro confirmado e registra o conflito. A operação local e as dependentes continuam pendentes. Sessão expirada mantém a fila para depois do login.
 
 ## UC-05 · Baixar ficha em PDF
 
@@ -111,19 +109,17 @@ flowchart LR
     operator(("Profissional autorizado"))
     subgraph documents["Medical-Field · documentos"]
         download(["Baixar ficha"])
-        revision(["Carregar revisão confirmada"])
+        encounter(["Carregar atendimento confirmado"])
         render(["Gerar PDF"])
-        audit(["Registrar resultado"])
     end
     operator --- download
-    download -. include .-> revision
+    download -. include .-> encounter
     download -. include .-> render
-    download -. include .-> audit
 ```
 
-- **Precondição.** Profissional autorizado e atendimento com revisão confirmada.
-- **Fluxo principal.** O portal solicita a revisão selecionada. O serviço de documentos gera o PDF, registra o resultado e entrega o arquivo.
-- **Exceções.** Revisão indisponível, acesso negado ou falha de geração resultam em mensagem de erro.
+- **Precondição.** Profissional autorizado e atendimento confirmado.
+- **Fluxo principal.** O portal solicita a ficha do atendimento selecionado. O serviço de documentos gera o PDF e entrega o arquivo.
+- **Exceções.** Atendimento indisponível, acesso negado ou falha de geração resultam em mensagem de erro.
 
 ## UC-06 · Enviar ficha por e-mail
 
@@ -133,8 +129,8 @@ flowchart LR
     recipient(("Paciente ou familiar"))
     subgraph documents["Medical-Field · documentos"]
         send(["Solicitar envio da ficha"])
-        confirm(["Confirmar destinatário e revisão"])
-        render(["Gerar PDF da revisão"])
+        confirm(["Confirmar destinatário"])
+        render(["Gerar PDF do atendimento confirmado"])
         attach(["Enviar anexo e registrar resultado"])
     end
     operator --- send
@@ -145,8 +141,8 @@ flowchart LR
 ```
 
 - **Precondição.** Permissão de envio, ficha confirmada e destinatário definido.
-- **Fluxo principal.** O profissional confirma o endereço e a revisão. O serviço gera o PDF, envia como anexo e registra o resultado da tentativa.
-- **Exceções.** Erro no endereço impede a solicitação. Se a resposta SMTP deixar o resultado ambíguo, registrar o estado desconhecido para revisão.
+- **Fluxo principal.** O profissional confirma o endereço. O serviço gera o PDF do atendimento confirmado, envia como anexo e registra o resultado da tentativa.
+- **Exceções.** Erro no endereço impede a solicitação. Uma falha de envio é informada ao profissional.
 
 ## UC-07 · Simular conectividade
 
