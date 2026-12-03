@@ -26,6 +26,7 @@
 - Use dados sintéticos em demonstrações e testes. Registre metadados de acesso e auditoria sem credenciais, corpo de ficha ou conteúdo clínico em logs HTTP.
 - Comprove interfaces no navegador ou dispositivo alvo e contratos contra a resposta real da API. Para alterações offline, teste reinício sem conexão e repetição após queda de rede.
 - Atualize o [catálogo de casos de uso](docs/DIAGRAMS/USE-CASE.md) ao entregar um fluxo. Preserve a distinção entre requisitos planejados e comportamento exercitado.
+- Nomeie branches pelo trabalho que elas contêm, como `feat/cadastro-provisorio-offline` ou `docs/guia-de-campo`. O termo `codex` é vedado em qualquer posição do nome, inclusive com maiúsculas.
 - Faça um commit por mudança. O assunto deve ficar sem a palavra `and` e a mensagem sem o trailer `Co-authored-by`. Se o assunto juntar duas mudanças, separe o staging e faça dois commits.
 - Grave os arquivos de texto em UTF-8 e mantenha binários identificados pelo atributo `-text` no Git.
 - Peça autorização explícita antes de atualizar a branch `main` local ou remota.

@@ -25,13 +25,14 @@ function fixture(context) {
     writeFileSync(target, data)
   }
 
-  gitOk('init', '-q')
+  gitOk('init', '-q', '--initial-branch=main')
   gitOk('config', 'user.name', 'Fixture')
   gitOk('config', 'user.email', 'fixture@example.test')
   gitOk('config', 'commit.gpgsign', 'false')
   gitOk('config', 'core.hooksPath', '.githooks')
   const paths = ['.githooks/commit-msg', '.githooks/pre-commit', 'scripts/check-tests.mjs']
   if (existsSync(new URL('../check-utf8.mjs', import.meta.url))) paths.push('scripts/check-utf8.mjs')
+  if (existsSync(new URL('../../.githooks/pre-push', import.meta.url))) paths.push('.githooks/pre-push')
   for (const path of paths) {
     const target = join(root, path)
     mkdirSync(dirname(target), { recursive: true })
@@ -78,6 +79,42 @@ test('commit requires the designated author and committer', (context) => {
   assert.equal(identity.stdout.trim(), 'Fixture <fixture@example.test>\nFixture <fixture@example.test>')
 })
 
+test('prepare-commit-msg rejects branch names containing codex', (context) => {
+  const { git, gitOk } = fixture(context)
+  gitOk('switch', '-c', 'docs/field-guide')
+  gitOk('commit', '--allow-empty', '-m', 'Update field guide')
+
+  gitOk('switch', '-c', 'docs/guide-CoDeX-notes')
+  const blocked = git('commit', '--allow-empty', '-m', 'Add field guide notes')
+  assert.notEqual(blocked.status, 0, 'O commit em uma branch com codex deve falhar.')
+  assert.match(blocked.stderr, /branch.*codex/i)
+
+  gitOk('switch', '--detach')
+  gitOk('commit', '--allow-empty', '-m', 'Verify detached commit')
+})
+
+test('pre-push rejects publishing branch names containing codex', (context) => {
+  const { root, git, gitOk } = fixture(context)
+  const remote = join(root, 'remote.git')
+  const allowedRef = 'refs/heads/docs/field-guide'
+  const blockedRef = 'refs/heads/docs/guide-CoDeX-notes'
+  gitOk('init', '--bare', '-q', remote)
+  gitOk('push', remote, `HEAD:${allowedRef}`)
+
+  const blocked = git('push', remote, `HEAD:${blockedRef}`)
+  assert.notEqual(blocked.status, 0, 'O push para uma branch com codex deve falhar.')
+  assert.match(blocked.stderr, /branch.*codex/i)
+  assert.notEqual(git('--git-dir', remote, 'show-ref', '--verify', blockedRef).status, 0)
+
+  const commit = git('rev-parse', 'HEAD').stdout.trim()
+  gitOk('--git-dir', remote, 'update-ref', blockedRef, commit)
+  gitOk('push', remote, `:${blockedRef}`)
+  assert.notEqual(git('--git-dir', remote, 'show-ref', '--verify', blockedRef).status, 0)
+
+  gitOk('tag', 'guide-CoDeX-notes')
+  gitOk('push', remote, 'refs/tags/guide-CoDeX-notes')
+})
+
 test('pre-commit validates the encoding of staged text files', (context) => {
   const { git, gitOk, write } = fixture(context)
   const path = 'docs/acentuação.md'
@@ -105,28 +142,41 @@ test('pre-commit validates the encoding of staged text files', (context) => {
 test('Codex rejects common Git verification bypasses', (context) => {
   const { root, gitOk } = fixture(context)
   const hook = new URL('../guard-git-verification.mjs', import.meta.url)
-  function check(command, blocked) {
+  function isBlocked(command) {
     const result = spawnSync(process.execPath, [fileURLToPath(hook)], {
       cwd: root, input: JSON.stringify({ tool_input: { command } }), encoding: 'utf8',
     })
     assert.equal(result.status, 0, result.stderr)
     const resultJson = JSON.parse(result.stdout)
-    assert.equal(resultJson.hookSpecificOutput?.permissionDecision === 'deny', blocked, command)
+    return resultJson.hookSpecificOutput?.permissionDecision === 'deny'
+  }
+
+  function check(command, blocked) {
+    assert.equal(isBlocked(command), blocked, command)
   }
   for (const [command, blocked] of [
     ['git -C . commit --no-verify -m "test"', true],
+    ['git push --no-verify origin HEAD', true],
     ['git commit -nm "test"', true],
     ['git -c "core.hooksPath=/dev/null" commit -m "test"', true],
     ['git config --local --unset core.hooksPath', true],
     ['git config --local --get core.hooksPath', false],
     ['git config --local core.hooksPath .githooks', false],
     ['git commit -m "Verify paths"', false],
+    ['git push origin HEAD', false],
   ]) {
     check(command, blocked)
   }
+  const quotedFlag = isBlocked('git push "--no-verify" origin HEAD')
+  const singleQuotedFlag = isBlocked("git push '--no-verify' origin HEAD")
   gitOk('config', '--unset', 'core.hooksPath')
+  const missingHooksPath = isBlocked('git push origin HEAD')
+  assert.deepEqual({ quotedFlag, singleQuotedFlag, missingHooksPath }, {
+    quotedFlag: true, singleQuotedFlag: true, missingHooksPath: true,
+  })
   check('git commit -m "Verify paths"', true)
   check('git -c core.hooksPath=.githooks commit -m "Verify paths"', false)
+  check('git -c core.hooksPath=.githooks push origin HEAD', false)
 })
 
 test('pre-commit requires tests, detects disabled tests, runs the suite and prevents removing it', (context) => {
