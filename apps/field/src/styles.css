@@ -1,0 +1,114 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #13243a;
+  background: #f4f7fa;
+  font-size: 100%;
+  line-height: 1.5;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+
+.page-width {
+  width: min(70rem, 100%);
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 4vw, 2rem);
+}
+
+.topbar {
+  background: #fff;
+  border-bottom: 1px solid #d6e2ec;
+}
+
+.brand {
+  min-height: 4.5rem;
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.brand img { border-radius: .55rem; }
+
+.content {
+  display: grid;
+  align-items: start;
+  gap: 1rem;
+  padding-block: clamp(1rem, 5vw, 2.5rem);
+}
+
+.panel {
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid #d6e2ec;
+  border-radius: .75rem;
+  background: #fff;
+}
+
+h1, h2 { margin: 0 0 1.125rem; line-height: 1.25; }
+h1 { font-size: clamp(1.375rem, 4vw, 1.75rem); }
+h2 { font-size: 1.25rem; }
+p { margin: 0; }
+.muted, time { color: #42546b; }
+
+form, .field { display: grid; }
+form { gap: 1rem; }
+.field { gap: .4rem; }
+label { font-weight: 600; }
+
+input, button {
+  width: 100%;
+  min-height: 3rem;
+  border: 1px solid #667990;
+  border-radius: .45rem;
+  padding: .65rem .8rem;
+  font: inherit;
+}
+
+input { color: inherit; background: #fff; }
+
+button {
+  background: #075985;
+  border-color: #075985;
+  color: #fff;
+  cursor: pointer;
+  font-weight: 650;
+}
+
+button:disabled { background: #42546b; border-color: #42546b; cursor: default; }
+input:disabled { background: #f4f7fa; }
+:focus-visible { outline: 3px solid #075985; outline-offset: 3px; }
+
+.feedback p:not(:empty) { margin-top: 1rem; }
+.confirmation { color: #166534; }
+.error { color: #991b1b; }
+
+.people { padding: 0; margin: 0; list-style: none; }
+
+.people li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+  padding-block: .85rem;
+  border-top: 1px solid #d6e2ec;
+  overflow-wrap: anywhere;
+}
+
+.people time { display: block; margin-top: .15rem; }
+
+.pending {
+  color: #854d0e;
+  background: #fff8e7;
+  padding: .22rem .55rem;
+  border-radius: .35rem;
+}
+
+.people time, .pending { font-size: .875rem; }
+
+@media (min-width: 54rem) {
+  .content { grid-template-columns: minmax(18rem, .8fr) minmax(0, 1.2fr); }
+}
