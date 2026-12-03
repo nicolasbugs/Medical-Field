@@ -2,12 +2,31 @@
 
 ## Estado do repositório
 
-O repositório tem o [esqueleto dos módulos](ARCHITECTURE.md#estrutura-do-repositório). O arquivo de Compose será criado com as primeiras aplicações. Atualize este guia nessa etapa com pré-requisitos, portas, comandos de subida, migrações, seed, testes e encerramento que tenham sido executados.
+A [PWA de campo](../apps/field/) já pode ser executada localmente para o cadastro provisório. O ambiente integrado da [arquitetura](ARCHITECTURE.md#estrutura-do-repositório) será configurado à medida que os serviços e o portal entrarem no fluxo.
+
+## PWA no emulador Android
+
+Use Node.js 24, npm, um emulador iniciado no Android Studio e o `adb` do SDK. No diretório `apps/field`, instale as dependências, gere o build e sirva-o em loopback:
+
+```sh
+npm ci
+npm run build
+npm run preview -- --host 127.0.0.1 --port 4173
+```
+
+Em outro terminal, encaminhe a porta para o emulador:
+
+```sh
+adb devices
+adb reverse tcp:4173 tcp:4173
+```
+
+Abra `http://127.0.0.1:4173/` no Chrome do emulador com conexão e aguarde a preparação do modo offline. Para testar, coloque o navegador em modo offline, salve um cadastro sintético e recarregue a tela. O cadastro deve aparecer em **Cadastros locais** com o envio pendente. Ao terminar, interrompa o servidor e remova o encaminhamento com `adb reverse --remove tcp:4173`. Se houver mais de um dispositivo, use `adb -s <serial>` nos comandos de encaminhamento.
 
 ## Ambiente previsto
 
 - Um ambiente local com PostgreSQL, os três serviços HTTP e o portal. Um capturador SMTP local permite demonstrar o recebimento do PDF com dados sintéticos.
-- Servir a PWA por HTTPS ou localhost para testar o modo offline no navegador do dispositivo de campo.
+- Servir a PWA em uma origem própria por HTTPS na VM. O service worker controla a raiz dessa origem. No emulador local, usar `localhost`.
 - Executar a solução na VM da Univates para a apresentação. O enunciado torna a VM obrigatória e deixa o uso de contêineres a critério da equipe. Verificar o acesso ao portal e à PWA no tablet Android por HTTPS e aplicar as mesmas migrações usadas no desenvolvimento.
 
 Use configuração local para credenciais e mantenha no projeto apenas exemplos e dados de demonstração.

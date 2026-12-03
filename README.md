@@ -2,7 +2,7 @@
 
 Prontuário de emergência para equipes de atendimento pré-hospitalar. O cliente de campo foi desenhado para registrar dados no dispositivo durante uma queda de conexão e sincronizá-los quando a rede voltar. A emergência hospitalar consulta os atendimentos confirmados no portal e pode baixar a ficha em PDF ou enviá-la por e-mail.
 
-Trabalho final de Arquiteturas de Software da Univates. O repositório está na etapa de desenho e preparação, com documentação, estrutura inicial de pastas e automação de qualidade. A implementação das aplicações vem nas próximas etapas.
+Trabalho final de Arquiteturas de Software da Univates. A primeira etapa implementada é o cadastro provisório local na PWA de campo. [Executar no emulador Android](docs/DOCKER.md#pwa-no-emulador-android)
 
 ## Arquitetura
 
