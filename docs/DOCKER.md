@@ -8,6 +8,6 @@ O repositório tem o [esqueleto dos módulos](ARCHITECTURE.md#estrutura-do-repos
 
 - Um ambiente local com PostgreSQL, os três serviços HTTP e o portal. Um capturador SMTP local permite demonstrar o recebimento do PDF com dados sintéticos.
 - Servir a PWA por HTTPS ou localhost para testar o modo offline no navegador do dispositivo de campo.
-- Para a apresentação, executar os serviços e o banco na VM da Univates, com ou sem contêineres conforme a disponibilidade. Verificar acesso HTTPS do portal e do cliente à VM e aplicar as mesmas migrações usadas no desenvolvimento.
+- Executar a solução na VM da Univates para a apresentação. O enunciado torna a VM obrigatória e deixa o uso de contêineres a critério da equipe. Verificar o acesso ao portal e à PWA no tablet Android por HTTPS e aplicar as mesmas migrações usadas no desenvolvimento.
 
 Use configuração local para credenciais e mantenha no projeto apenas exemplos e dados de demonstração.
