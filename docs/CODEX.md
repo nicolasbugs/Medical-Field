@@ -21,9 +21,11 @@ A configuração reduz a dependência de ferramentas específicas antes da escol
 - [`escritor`](../.codex/agents/escritor.toml) começa a implementação somente quando o usuário pedir explicitamente. Aplica SOLID, KISS, DRY e YAGNI e entrega os resultados de RED, GREEN e da suíte completa.
 - [`qualidade`](../.codex/agents/qualidade.toml) faz revisão de código e relata achados sem editar. Confere se o teste demonstra o comportamento, se a falha inicial foi pelo motivo certo e se a evidência sustenta os critérios de apresentação.
 
-## Hook de commit
+## Hooks de commit e push
 
 Na raiz do clone, ative os hooks com `git config --local core.hooksPath .githooks`. Confirme com `git config --local --get core.hooksPath`.
+
+Use nomes que descrevam a mudança, como `feat/cadastro-provisorio-offline`. O `prepare-commit-msg` recusa commits em branches cujo nome contenha `codex` em qualquer combinação de maiúsculas e minúsculas. O `pre-push` aplica a mesma regra ao nome da branch de destino e permite remover branches antigas. Renomeie a branch local com `git branch -m <novo-nome>` antes de continuar.
 
 O `prepare-commit-msg` exige a identidade de `nicolasbugs` no autor e no committer, conforme [a configuração do projeto](../.githooks/identity.conf). No clone, configure o nome e o endereço `noreply` do GitHub com `git config --local user.name` e `git config --local user.email`. Verifique com `git var GIT_AUTHOR_IDENT` e `git var GIT_COMMITTER_IDENT`. O hook confere metadados locais de autoria. A verificação criptográfica de identidade dependeria de assinatura dos commits.
 

@@ -1,5 +1,13 @@
 #!/bin/sh
 
+branch=$(git symbolic-ref --quiet --short HEAD) || branch=
+case "$branch" in
+    *[cC][oO][dD][eE][xX]*)
+        printf 'O nome da branch "%s" contém "codex". Renomeie a branch antes do commit.\n' "$branch" >&2
+        exit 1
+        ;;
+esac
+
 root=$(git rev-parse --show-toplevel) || exit 1
 identity_file="$root/.githooks/identity.conf"
 name=$(git config --file "$identity_file" --get identity.name) || exit 1
