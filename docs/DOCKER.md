@@ -30,3 +30,13 @@ Abra `http://127.0.0.1:4173/` no Chrome do emulador com conexão e aguarde a pre
 - Executar a solução na VM da Univates para a apresentação. O enunciado torna a VM obrigatória e deixa o uso de contêineres a critério da equipe. Verificar o acesso ao portal e à PWA no tablet Android por HTTPS e aplicar as mesmas migrações usadas no desenvolvimento.
 
 Use configuração local para credenciais e mantenha no projeto apenas exemplos e dados de demonstração.
+
+## Capturador SMTP de desenvolvimento
+
+O serviço de documentos envia somente para um SMTP local. Inicie o Mailpit:
+
+```sh
+docker compose -f deploy/mailpit.compose.yml up -d
+```
+
+Configure `DOCUMENTS_SMTP_HOST=localhost` e `DOCUMENTS_SMTP_PORT=1025`. Abra `http://127.0.0.1:8025` para revisar mensagens e anexos sintéticos. As portas são vinculadas a loopback. Encerre com `docker compose -f deploy/mailpit.compose.yml down`. Sem Docker, a suíte Python valida o protocolo SMTP com um servidor capturador efêmero local; essa prova não substitui a inspeção da caixa Mailpit.

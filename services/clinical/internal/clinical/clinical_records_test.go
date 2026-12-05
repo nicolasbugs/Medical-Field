@@ -97,6 +97,71 @@ func (m *memoryTx) InsertClinicalEntry(_ context.Context, _ Actor, operation Ope
 	return nil
 }
 
+func (m *memoryTx) ListConfirmedEncounters(_ context.Context, _ Actor) ([]EncounterSummary, error) {
+	encounters := make([]EncounterSummary, 0)
+	for _, value := range m.clinicalEntries {
+		encounter, ok := value.(*encounterInput)
+		if !ok {
+			continue
+		}
+		record, ok := m.clinicalEntries[encounter.MedicalRecordID].(*recordInput)
+		if !ok {
+			continue
+		}
+		person, ok := m.people[record.PersonID]
+		if !ok {
+			continue
+		}
+		encounters = append(encounters, EncounterSummary{ID: encounter.ID, MedicalRecordID: record.ID,
+			PersonID: person.ID, PersonName: person.FullName, IdentificationStatus: person.IdentificationStatus,
+			OccurredAt: encounter.OccurredAt})
+	}
+	return encounters, nil
+}
+
+func (m *memoryTx) ReadConfirmedEncounter(_ context.Context, id string) (EncounterDetails, error) {
+	input, exists := m.clinicalEntries[id].(*encounterInput)
+	if !exists {
+		return EncounterDetails{}, ErrEncounterNotFound
+	}
+	record, exists := m.clinicalEntries[input.MedicalRecordID].(*recordInput)
+	if !exists {
+		return EncounterDetails{}, ErrEncounterNotFound
+	}
+	person, exists := m.people[record.PersonID]
+	if !exists {
+		return EncounterDetails{}, ErrEncounterNotFound
+	}
+	details := EncounterDetails{ID: input.ID, MedicalRecordID: input.MedicalRecordID,
+		ProfessionalID: firstActor.ProfessionalID, OccurredAt: input.OccurredAt, Status: "open",
+		Notes: input.Notes, Version: 1, Person: EncounterPerson{ID: person.ID,
+			IdentificationStatus: person.IdentificationStatus, FullName: person.FullName}}
+	for _, entry := range m.clinicalEntries {
+		switch value := entry.(type) {
+		case *assessmentInput:
+			if value.EncounterID == id {
+				details.Assessments = append(details.Assessments, EncounterAssessment{ID: value.ID,
+					ObservedAt: value.ObservedAt, Systolic: value.Systolic, Diastolic: value.Diastolic,
+					HeartRate: value.HeartRate, RespiratoryRate: value.RespiratoryRate,
+					OxygenSaturation: value.OxygenSaturation, Temperature: value.Temperature,
+					GlasgowEye: value.GlasgowEye, GlasgowVerbal: value.GlasgowVerbal, GlasgowMotor: value.GlasgowMotor})
+			}
+		case *triageInput:
+			if value.EncounterID == id {
+				details.TriageAssessments = append(details.TriageAssessments, EncounterTriage{ID: value.ID,
+					ProtocolCode: value.ProtocolCode, ClassificationCode: value.ClassificationCode, AssessedAt: value.AssessedAt})
+			}
+		case *administrationInput:
+			if value.EncounterID == id {
+				details.MedicationAdministrations = append(details.MedicationAdministrations, EncounterMedication{ID: value.ID,
+					MedicationID: value.MedicationID, MedicationLabel: value.MedicationLabel, Quantity: value.Quantity,
+					Unit: value.Unit, Route: value.Route, AdministeredAt: value.AdministeredAt})
+			}
+		}
+	}
+	return details, nil
+}
+
 const testRecordID = "11111111-1111-4111-8111-111111111112"
 const testEncounterID = "11111111-1111-4111-8111-111111111113"
 

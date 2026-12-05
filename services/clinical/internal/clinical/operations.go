@@ -28,6 +28,8 @@ var (
 type Actor struct {
 	ProfessionalID      string
 	DeviceID            string
+	CanReadClinical     bool
+	CanSyncClinical     bool
 	CanWriteMedications bool
 }
 

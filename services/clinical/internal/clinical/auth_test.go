@@ -3,6 +3,10 @@ package clinical
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -32,7 +36,7 @@ func TestJWTVerifierChecksSignatureClaimsAndScope(t *testing.T) {
 		{name: "wrong key", key: []byte("wrong test signing secret"), want: ErrUnauthorized},
 		{name: "bad actor", change: func(c jwt.MapClaims) { c["sub"] = "invalid" }, want: ErrUnauthorized},
 		{name: "bad device", change: func(c jwt.MapClaims) { c["device_id"] = "invalid" }, want: ErrUnauthorized},
-		{name: "no scope", change: func(c jwt.MapClaims) { c["scope"] = "clinical:read" }, want: ErrForbidden},
+		{name: "no scope", change: func(c jwt.MapClaims) { c["scope"] = "profile:basic" }, want: ErrForbidden},
 	}
 	for _, entry := range tests {
 		t.Run(entry.name, func(t *testing.T) {
@@ -64,4 +68,39 @@ func TestJWTVerifierChecksSignatureClaimsAndScope(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestJWTVerifierAcceptsClinicalReadScope(t *testing.T) {
+	verify, err := NewJWTVerifier([]byte("test-only-secret-for-signing-synthetic-tokens"), "medical-field-test", "clinical-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := jwt.MapClaims{
+		"sub": firstActor.ProfessionalID, "scope": "clinical:read",
+		"iss": "medical-field-test", "aud": "clinical-test", "exp": time.Now().Add(time.Minute).Unix(),
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("test-only-secret-for-signing-synthetic-tokens"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := verify(context.Background(), token)
+	if err != nil {
+		t.Fatalf("clinical:read token was rejected: %v", err)
+	}
+	if !actor.CanReadClinical || actor.CanSyncClinical {
+		t.Fatalf("read-only token capabilities = %+v, want read without sync", actor)
+	}
+	router := NewRouter(newMemoryStore(), verify, slog.New(slog.NewJSONHandler(io.Discard, nil)), "")
+	request := httptest.NewRequest(http.MethodGet, "/atendimentos", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	expectStatus(t, response, http.StatusOK)
+
+	request = httptest.NewRequest(http.MethodPost, syncPath, nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	expectStatus(t, response, http.StatusForbidden)
 }

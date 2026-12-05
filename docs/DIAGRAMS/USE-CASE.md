@@ -11,6 +11,7 @@ Ao entregar um fluxo, adicione uma linha no índice e uma seção `## UC-NN · N
 | UC-08 | [Editar identificação offline](#uc-08--editar-identificação-offline) |
 | UC-09 | [Manter catálogo de medicamentos pela API](#uc-09--manter-catálogo-de-medicamentos-pela-api) |
 | UC-10 | [Registrar prontuário e atendimento offline](#uc-10--registrar-prontuário-e-atendimento-offline) |
+| UC-11 | [Gerar e enviar ficha em PDF de teste](#uc-11--gerar-e-enviar-ficha-em-pdf-de-teste) |
 
 ## UC-03 · Cadastrar pessoa provisória offline
 
@@ -170,5 +171,48 @@ sequenceDiagram
         else Conflito ou perda da resposta
             P->>I: Preserva a operação e os descendentes
         end
+    end
+```
+
+## UC-11 · Gerar e enviar ficha em PDF de teste
+
+- **Ator.** Profissional com sessão fornecida pelo serviço de identidade.
+- **Precondições.** A API clínica confirmou o atendimento; a sessão contém `clinical:read` e `documents:read`, e para envio também `documents:send`. O capturador SMTP local e o banco do serviço de documentos estão configurados.
+- **Resultado.** O portal lista o atendimento, baixa a ficha PDF e, após digitar e confirmar um endereço, envia o mesmo conteúdo PDF ao capturador SMTP. O serviço registra estado e metadados de auditoria sem registrar o endereço ou conteúdo clínico nos logs HTTP.
+- **Fluxo principal exercitado em testes.** O teste da API gera e extrai o conteúdo PDF sintético, rejeita token sem escopo e atendimento não encontrado, exige confirmação do destinatário, envia um anexo PDF aceito pelo capturador SMTP efêmero e registra o estado `accepted`. A chave UUID por profissional é persistida; repetir a mesma intenção retorna o resultado sem novo SMTP. O teste do portal confirma autorização, chave estável e sua recuperação após recarregar.
+- **Exceções verificadas em testes.** Destinatário inválido ou não confirmado não gera envio. Uma falha SMTP produz estado `unknown`; falha ao persistir o aceite mantém `pending`. Repetir a mesma chave não envia novamente, e alterar destinatário com a mesma chave responde `409`. Os logs não incluem endereço ou conteúdo clínico.
+- **Evidência e limite.** `node scripts/check-tests.mjs`, build e testes de `apps/portal` e `python -m pytest` em `services/documents`. O teste SMTP usa capturador local efêmero; o Mailpit e a integração com PostgreSQL não foram iniciados neste ambiente porque o Docker Engine está indisponível. A execução real na VM permanece necessária.
+
+```mermaid
+sequenceDiagram
+    actor P as Profissional
+    participant U as Portal
+    participant D as API de documentos
+    participant C as API clínica
+    participant S as SMTP local de testes
+    participant DB as PostgreSQL documents
+
+    P->>U: Aplica token de sessão em memória
+    U->>D: Lista atendimentos com Bearer
+    D->>C: Consulta lista confirmada com o mesmo token
+    C-->>D: Atendimentos persistidos
+    D-->>U: Lista autorizada
+    P->>U: Seleciona atendimento e baixa PDF
+    U->>D: GET ficha.pdf com Bearer
+    D->>C: Consulta registros clínicos confirmados
+    C-->>D: Pessoa, sinais vitais, triagem e medicamentos
+    D-->>U: PDF da ficha
+    P->>U: Digita e confirma destinatário
+    U->>D: POST envios com chave UUID e confirmação
+    D->>DB: Consulta chave por profissional
+    alt Chave já registrada
+        D-->>U: Retorna estado salvo sem novo SMTP
+    else Chave nova
+        D->>C: Consulta atendimento confirmado
+        D->>DB: Reserva chave com estado pending
+        D->>S: Envia anexo PDF
+        S-->>D: Aceita mensagem
+        D->>DB: Atualiza entrega accepted
+        D-->>U: Retorna estado sem dados clínicos no log
     end
 ```
