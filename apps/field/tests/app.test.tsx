@@ -137,3 +137,28 @@ it('sincroniza pela tela e usa a sessão em memória quando a rede retorna', asy
     expect(fetchOperation).toHaveBeenCalledTimes(2)
   })
 })
+
+it('permite completar a identificação no dispositivo e recupera o cadastro ao reabrir', async () => {
+  const databaseName = randomUUID()
+  await openApp(databaseName)
+  await submit('Nome Declarado')
+  await expectEventually(() => expect(container.querySelector('li')?.textContent).toContain('Nome Declarado'))
+
+  const edit = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Editar identificação')
+  expect(edit).toBeDefined()
+  await act(async () => edit!.click())
+  const form = container.querySelector<HTMLFormElement>('form[aria-labelledby="identification-heading"]')!
+  form.querySelector<HTMLInputElement>('input[name="fullName"]')!.value = 'Pessoa Sintética'
+  form.querySelector<HTMLInputElement>('input[name="birthDate"]')!.value = '2000-02-29'
+  form.querySelector<HTMLSelectElement>('select[name="documentKind"]')!.value = 'rg'
+  form.querySelector<HTMLInputElement>('input[name="documentNumber"]')!.value = 'RG-1234'
+  await act(async () => form.requestSubmit())
+  await expectEventually(() => expect(container.querySelector('li')?.textContent).toContain('Identificação completa'))
+
+  await closeApp()
+  await openApp(databaseName)
+  await expectEventually(() => {
+    expect(container.querySelector('li')?.textContent).toContain('Pessoa Sintética')
+    expect(container.querySelector('li')?.textContent).toContain('Aguardando sincronização')
+  })
+})

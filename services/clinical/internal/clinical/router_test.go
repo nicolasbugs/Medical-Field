@@ -43,22 +43,27 @@ func verifyTestToken(_ context.Context, token string) (Actor, error) {
 }
 
 type memoryTx struct {
-	receipts map[[2]string]StoredReceipt
-	people   map[string]PersonPayload
-	audit    []Actor
-	auditErr error
+	receipts  map[[2]string]StoredReceipt
+	people    map[string]PersonPayload
+	versions  map[string]int
+	conflicts map[[2]string]string
+	audit     []Actor
+	auditErr  error
 }
 
 func newMemoryStore() *memoryTx {
-	return &memoryTx{receipts: make(map[[2]string]StoredReceipt), people: make(map[string]PersonPayload)}
+	return &memoryTx{receipts: make(map[[2]string]StoredReceipt), people: make(map[string]PersonPayload),
+		versions: make(map[string]int), conflicts: make(map[[2]string]string)}
 }
 
 func (m *memoryTx) InTransaction(_ context.Context, execute func(StoreTx) error) error {
-	tx := &memoryTx{maps.Clone(m.receipts), maps.Clone(m.people), append([]Actor(nil), m.audit...), m.auditErr}
+	tx := &memoryTx{receipts: maps.Clone(m.receipts), people: maps.Clone(m.people), versions: maps.Clone(m.versions),
+		conflicts: maps.Clone(m.conflicts), audit: append([]Actor(nil), m.audit...), auditErr: m.auditErr}
 	if err := execute(tx); err != nil {
 		return err
 	}
 	m.receipts, m.people, m.audit = tx.receipts, tx.people, tx.audit
+	m.versions, m.conflicts = tx.versions, tx.conflicts
 	return nil
 }
 
@@ -80,6 +85,29 @@ func (m *memoryTx) InsertPerson(_ context.Context, operation Operation) error {
 		return ErrPersonExists
 	}
 	m.people[operation.ResourceID] = operation.Payload
+	m.versions[operation.ResourceID] = 1
+	return nil
+}
+
+func (m *memoryTx) UpdateIdentification(_ context.Context, operation Operation) error {
+	if m.versions[operation.ResourceID] != *operation.BaseVersion {
+		return ErrVersionConflict
+	}
+	if operation.Payload.DocumentNumber != nil {
+		for id, person := range m.people {
+			if id != operation.ResourceID && person.DocumentNumber != nil &&
+				*person.DocumentKind == *operation.Payload.DocumentKind && *person.DocumentNumber == *operation.Payload.DocumentNumber {
+				return ErrDocumentExists
+			}
+		}
+	}
+	m.people[operation.ResourceID] = operation.Payload
+	m.versions[operation.ResourceID]++
+	return nil
+}
+
+func (m *memoryTx) InsertConflict(_ context.Context, actor Actor, operation Operation, reason string) error {
+	m.conflicts[[2]string{actor.DeviceID, operation.OperationID}] = reason
 	return nil
 }
 
@@ -91,7 +119,7 @@ func (m *memoryTx) InsertAudit(_ context.Context, actor Actor, _ Operation) erro
 	return nil
 }
 
-func postOperation(t *testing.T, router http.Handler, token string, operation Operation) *httptest.ResponseRecorder {
+func postOperation(t *testing.T, router http.Handler, token string, operation any) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(operation)
 	if err != nil {
@@ -184,4 +212,69 @@ func TestSyncRollsBackWhenAuditFails(t *testing.T) {
 	}
 	store.auditErr = nil
 	expectStatus(t, postOperation(t, router, "first", operation), http.StatusOK)
+}
+
+func TestIdentificationUpdateChecksVersionAndKeepsAnIdempotentReceipt(t *testing.T) {
+	store := newMemoryStore()
+	router := NewRouter(store, verifyTestToken, slog.New(slog.NewJSONHandler(io.Discard, nil)), "")
+	operation := provisionalCreation()
+	expectStatus(t, postOperation(t, router, "first", operation), http.StatusOK)
+	version := 1
+	operation.OperationID = "66666666-6666-4666-8666-666666666666"
+	operation.Action = "update-identification"
+	operation.BaseVersion = &version
+	name := "Nome Declarado Sintético"
+	operation.Payload.FullName = &name
+	first := postOperation(t, router, "second", operation)
+	expectStatus(t, first, http.StatusOK)
+	var receipt Receipt
+	if err := json.Unmarshal(first.Body.Bytes(), &receipt); err != nil || receipt.Version != 2 {
+		t.Fatalf("expected version 2, got %s", first.Body)
+	}
+	replay := postOperation(t, router, "second", operation)
+	expectStatus(t, replay, http.StatusOK)
+	if first.Body.String() != replay.Body.String() {
+		t.Fatalf("expected the original receipt, got %s", replay.Body)
+	}
+	operation.OperationID = "77777777-7777-4777-8777-777777777777"
+	stale := postOperation(t, router, "first", operation)
+	expectStatus(t, stale, http.StatusConflict)
+	if !strings.Contains(stale.Body.String(), `"version_conflict"`) {
+		t.Fatalf("expected a version conflict, got %s", stale.Body)
+	}
+	if store.conflicts[[2]string{firstActor.DeviceID, operation.OperationID}] != "version_conflict" {
+		t.Fatal("expected conflict metadata for the stale operation")
+	}
+	savedName := store.people[personID].FullName
+	if len(store.receipts) != 2 || len(store.audit) != 2 || store.audit[1] != secondActor || savedName == nil || *savedName != name {
+		t.Fatalf("expected one audited update and no stale write, got %+v", store)
+	}
+}
+
+func TestIdentificationRequiresCompleteFieldsAndRejectsDuplicateDocument(t *testing.T) {
+	store := newMemoryStore()
+	router := NewRouter(store, verifyTestToken, slog.New(slog.NewJSONHandler(io.Discard, nil)), "")
+	first := provisionalCreation()
+	second := first
+	second.ResourceID = "88888888-8888-4888-8888-888888888888"
+	second.Payload.ID = second.ResourceID
+	second.OperationID = "99999999-9999-4999-8999-999999999999"
+	expectStatus(t, postOperation(t, router, "first", first), http.StatusOK)
+	expectStatus(t, postOperation(t, router, "first", second), http.StatusOK)
+
+	payload := map[string]any{"id": first.ResourceID, "identificationStatus": "identified", "fullName": "Pessoa Sintética", "birthDate": "2000-02-29"}
+	command := map[string]any{
+		"operationId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "resourceId": first.ResourceID,
+		"resourceType": "person", "action": "update-identification", "baseVersion": 1, "createdAt": first.CreatedAt, "payload": payload,
+	}
+	expectStatus(t, postOperation(t, router, "first", command), http.StatusBadRequest)
+	payload["documentKind"], payload["documentNumber"] = "cpf", "123.456.789-00"
+	expectStatus(t, postOperation(t, router, "first", command), http.StatusOK)
+	command["resourceId"], payload["id"], command["operationId"] = second.ResourceID, second.ResourceID, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	payload["documentNumber"] = "12345678900"
+	duplicate := postOperation(t, router, "first", command)
+	expectStatus(t, duplicate, http.StatusConflict)
+	if !strings.Contains(duplicate.Body.String(), `"document_exists"`) || store.people[second.ResourceID].IdentificationStatus != "pending" {
+		t.Fatalf("expected unchanged provisional person and duplicate document conflict, got %s", duplicate.Body)
+	}
 }

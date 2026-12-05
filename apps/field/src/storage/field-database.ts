@@ -1,9 +1,15 @@
-const schemaVersion = 1
+const schemaVersion = 2
 
-export type ProvisionalPerson = {
-  id: string
-  identificationStatus: 'pending'
+export type PersonIdentification = {
+  identificationStatus: 'pending' | 'identified'
   fullName: string | null
+  birthDate?: string | null
+  documentKind?: 'cpf' | 'rg' | 'passport' | null
+  documentNumber?: string | null
+}
+
+export type ProvisionalPerson = PersonIdentification & {
+  id: string
   confirmedVersion: number | null
   syncStatus: 'pending' | 'synced'
   createdAt: string
@@ -20,6 +26,15 @@ export type PendingPersonCreation = {
   createdAt: string
 }
 
+type PendingIdentificationUpdate = Omit<PendingPersonCreation, 'action' | 'payload' | 'baseVersion'> & {
+  action: 'update-identification'
+  payload: PersonIdentification & { id: string }
+  baseVersion: number | null
+  previousOperationId?: string
+}
+
+export type PendingPersonOperation = PendingPersonCreation | PendingIdentificationUpdate
+
 export type PersonCreationReceipt = {
   operationId: string
   resourceId: string
@@ -34,6 +49,9 @@ export function openFieldDatabase(name: string): Promise<IDBDatabase> {
       if (event.oldVersion < 1) {
         request.result.createObjectStore('people', { keyPath: 'id' })
         request.result.createObjectStore('outbox', { keyPath: 'operationId' })
+      }
+      if (event.oldVersion < 2) {
+        request.transaction!.objectStore('outbox').createIndex('resourceId', 'resourceId')
       }
     }
     request.onsuccess = () => resolve(request.result)
@@ -81,26 +99,68 @@ export function writePersonCreation(
   })
 }
 
-export function readPendingPersonCreations(database: IDBDatabase): Promise<PendingPersonCreation[]> {
+export async function writePersonIdentification(
+  database: IDBDatabase, id: string, identification: PersonIdentification, operationId: string, createdAt: string,
+): Promise<ProvisionalPerson> {
+  let updated: ProvisionalPerson | undefined
+  await writePeopleAndOutbox(database, (transaction) => {
+    const people = transaction.objectStore('people')
+    const outbox = transaction.objectStore('outbox')
+    const person = people.get(id)
+    person.onsuccess = () => {
+      const saved: ProvisionalPerson | undefined = person.result
+      if (!saved) {
+        transaction.abort()
+        return
+      }
+      const pending = outbox.index('resourceId').getAll(id)
+      pending.onsuccess = () => {
+        const operations: PendingPersonOperation[] = pending.result
+        const parents = new Set(operations.map(previousOperationId))
+        const predecessor = operations.find((operation) => !parents.has(operation.operationId))
+        if (!predecessor && saved.confirmedVersion === null) {
+          transaction.abort()
+          return
+        }
+        const operation: PendingIdentificationUpdate = {
+          operationId, resourceId: id, resourceType: 'person', action: 'update-identification',
+          payload: { id, ...identification }, baseVersion: predecessor ? null : saved.confirmedVersion,
+          status: 'pending', createdAt,
+          ...(predecessor ? { previousOperationId: predecessor.operationId } : {}),
+        }
+        updated = { ...saved, ...identification, syncStatus: 'pending' }
+        people.put(updated)
+        outbox.add(operation)
+      }
+    }
+  })
+  return updated!
+}
+
+function previousOperationId(operation: PendingPersonOperation): string | undefined {
+  return 'previousOperationId' in operation ? operation.previousOperationId : undefined
+}
+
+export function readReadyPersonOperations(database: IDBDatabase): Promise<PendingPersonOperation[]> {
   return new Promise((resolve, reject) => {
     const request = database.transaction('outbox').objectStore('outbox').getAll()
     request.onsuccess = () => {
-      const operations: PendingPersonCreation[] = request.result
+      const operations: PendingPersonOperation[] = request.result
       resolve(operations
-        .filter((operation) => operation.status === 'pending' && operation.resourceType === 'person' && operation.action === 'create')
+        .filter((operation) => operation.status === 'pending' && operation.resourceType === 'person' && !previousOperationId(operation))
         .sort((first, second) => first.createdAt.localeCompare(second.createdAt)))
     }
     request.onerror = () => reject(request.error)
   })
 }
 
-export function confirmPersonCreation(database: IDBDatabase, receipt: PersonCreationReceipt): Promise<void> {
+export function confirmPersonOperation(database: IDBDatabase, receipt: PersonCreationReceipt): Promise<void> {
   return writePeopleAndOutbox(database, (transaction) => {
     const outbox = transaction.objectStore('outbox')
     const people = transaction.objectStore('people')
     const operation = outbox.get(receipt.operationId)
     operation.onsuccess = () => {
-      const pending: PendingPersonCreation | undefined = operation.result
+      const pending: PendingPersonOperation | undefined = operation.result
       if (!pending) return
       if (pending.resourceId !== receipt.resourceId) {
         transaction.abort()
@@ -113,8 +173,18 @@ export function confirmPersonCreation(database: IDBDatabase, receipt: PersonCrea
           transaction.abort()
           return
         }
-        people.put({ ...saved, confirmedVersion: receipt.version, syncStatus: 'synced' })
-        outbox.delete(receipt.operationId)
+        const related = outbox.index('resourceId').getAll(receipt.resourceId)
+        related.onsuccess = () => {
+          const operations: PendingPersonOperation[] = related.result
+          const successor = operations.find((item): item is PendingIdentificationUpdate =>
+            item.action === 'update-identification' && item.previousOperationId === receipt.operationId)
+          if (successor) {
+            const { previousOperationId: _previous, ...ready } = successor
+            outbox.put({ ...ready, baseVersion: receipt.version })
+          }
+          people.put({ ...saved, confirmedVersion: receipt.version, syncStatus: successor ? 'pending' : 'synced' })
+          outbox.delete(receipt.operationId)
+        }
       }
     }
   })

@@ -8,6 +8,7 @@ Ao entregar um fluxo, adicione uma linha no índice e uma seção `## UC-NN · N
 | --- | --- |
 | UC-03 | [Cadastrar pessoa provisória offline](#uc-03--cadastrar-pessoa-provisória-offline) |
 | UC-04 | [Sincronizar cadastro provisório](#uc-04--sincronizar-cadastro-provisório) |
+| UC-08 | [Editar identificação offline](#uc-08--editar-identificação-offline) |
 
 ## UC-03 · Cadastrar pessoa provisória offline
 
@@ -73,5 +74,41 @@ sequenceDiagram
     else Conflito ou autenticação inválida
         A-->>P: Retorna 409 ou 401
         P-->>S: Mantém pendência e informa o estado
+    end
+```
+
+## UC-08 · Editar identificação offline
+
+- **Ator.** Socorrista no cliente de campo.
+- **Precondições.** Existe uma pessoa no IndexedDB e a PWA está disponível offline. O envio usa uma sessão profissional válida.
+- **Fluxo principal.** O socorrista acrescenta ou corrige dados de identificação. O tablet conserva o UUID da pessoa e grava alteração e operação na mesma transação. Os dados reaparecem ao reabrir a PWA. A PWA espera o recibo da criação ou da edição anterior para preencher a versão de base. A API compara versões, grava a alteração e sua autoria e devolve o recibo. O tablet confirma a edição após receber o recibo correspondente.
+- **Exceções verificadas.** Um formulário inválido ou falha de gravação deixa o cadastro anterior intacto. Se a resposta se perder, a PWA repete o mesmo envio. Quando a sessão expira ou há `409` por versão divergente ou documento duplicado, a edição local continua pendente.
+- **Evidência.** `node scripts/check-tests.mjs` executa os testes de gravação atômica, reabertura, encadeamento, reenvio após perda de resposta e rejeição de identificação inválida, versão divergente ou documento duplicado.
+
+```mermaid
+sequenceDiagram
+    actor S as Socorrista
+    participant P as PWA
+    participant B as IndexedDB
+    participant A as API clínica
+    participant D as PostgreSQL
+
+    S->>P: Edita identificação sem rede
+    P->>B: Grava pessoa e operação de edição atomicamente
+    B-->>P: Confirma a gravação local
+    P-->>S: Exibe dados editados e envio pendente
+    opt Depende de criação ou edição anterior
+        A-->>P: Envia recibo da operação anterior
+        P->>B: Registra versão de base da edição
+    end
+    P->>A: Envia edição com ID e versão de base
+    alt Edição confirmada
+        A->>D: Atualiza pela versão, grava auditoria e recibo
+        A-->>P: Confirma a nova versão
+        P->>B: Confirma edição e retira operação da fila
+    else Versão divergente ou documento duplicado
+        A->>D: Registra metadados do conflito
+        A-->>P: Retorna 409
+        P-->>S: Informa o conflito e mantém a edição pendente
     end
 ```
