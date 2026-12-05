@@ -1,16 +1,17 @@
 import {
   confirmPersonOperation,
-  readReadyPersonOperations,
-  type PendingPersonOperation,
+  readReadyOperations,
+  type PendingOperation,
   type PersonCreationReceipt,
 } from '../storage/field-database.ts'
+import { confirmClinicalEntry } from '../storage/clinical-database.ts'
 
 type SyncResult = {
   status: 'completed' | 'session' | 'conflict' | 'retry'
   confirmed: PersonCreationReceipt[]
 }
 
-function matchesOperation(value: unknown, operation: PendingPersonOperation): value is PersonCreationReceipt {
+function matchesOperation(value: unknown, operation: PendingOperation): value is PersonCreationReceipt {
   if (typeof value !== 'object' || value === null) return false
 
   const receipt: Partial<PersonCreationReceipt> = value
@@ -31,7 +32,7 @@ export async function syncPendingPeople(
   const attempted = new Set<string>()
   try {
     while (true) {
-      const ready = (await readReadyPersonOperations(database)).filter((operation) => !attempted.has(operation.operationId))
+      const ready = (await readReadyOperations(database)).filter((operation) => !attempted.has(operation.operationId))
       if (ready.length === 0) break
       for (const operation of ready) {
         attempted.add(operation.operationId)
@@ -55,7 +56,8 @@ export async function syncPendingPeople(
         const receipt: unknown = await response.json()
         if (!matchesOperation(receipt, operation)) return { status: 'retry', confirmed }
 
-        await confirmPersonOperation(database, receipt)
+        if (operation.resourceType === 'person') await confirmPersonOperation(database, receipt)
+        else await confirmClinicalEntry(database, operation, receipt.version)
         confirmed.push(receipt)
       }
     }

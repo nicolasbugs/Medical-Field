@@ -84,7 +84,7 @@ Os caminhos são propostas a validar com o primeiro fluxo. O login recebe creden
 | Documentos | `GET /atendimentos/{id}/ficha.pdf` | Ficha do atendimento confirmado com conteúdo `application/pdf` |
 | Documentos | `POST /atendimentos/{id}/envios` | Envio da ficha confirmada ao destinatário informado |
 
-O contrato de sincronização contempla a criação offline de pessoa, prontuário e atendimento e a edição da identificação pelo tablet. A API clínica já aceita a criação provisória de pessoa e a edição da identificação da PWA.
+O contrato de sincronização atende à criação de pessoa, prontuário e atendimento e à edição da identificação pela PWA. Aceita também aferições, triagem declarada e administrações de medicamento vinculadas ao atendimento.
 
 ### Envio de cadastro provisório
 
@@ -144,9 +144,27 @@ A PWA usa o mesmo `POST /sync/operations` autenticado. Cada edição usa um novo
 
 `birthDate` é uma data civil no formato `YYYY-MM-DD`. `documentKind` aceita `cpf`, `rg` e `passport`. Tipo e número são informados juntos. Cadastro com dados incompletos usa `pending`. A API responde com recibo `200` e incrementa a versão em uma unidade quando aceita a edição. Uma versão divergente retorna `409 version_conflict` e documento já vinculado a outra pessoa retorna `409 document_exists`. O servidor preserva o registro confirmado e anota a autoria e o motivo da divergência. O tablet preserva a edição local e as operações que dependem dela.
 
+### Envio de prontuário, atendimento e registros clínicos
+
+Cada criação usa o mesmo `POST /sync/operations` com `action: "create"`, `baseVersion: null`, `operationId` estável e um `resourceId` igual ao `payload.id`. Os instantes usam ISO 8601 com fuso explícito. A PWA envia em UTC. A API obtém o autor da sessão autenticada.
+
+| `resourceType` | Campos do `payload`, além de `id` |
+| --- | --- |
+| `medical-record` | `personId`. Cada pessoa tem até um prontuário. |
+| `encounter` | `medicalRecordId`, `occurredAt` e `notes` opcional. |
+| `assessment` | `encounterId`, `observedAt` e pelo menos uma aferição. Campos `systolic`, `diastolic`, `heartRate`, `respiratoryRate`, `oxygenSaturation`, `temperature`, `glasgowEye`, `glasgowVerbal` e `glasgowMotor`. |
+| `triage-assessment` | `encounterId`, `assessedAt`, `protocolCode` (`Manchester` ou `START`) e `classificationCode` informado pelo profissional. |
+| `medication-administration` | `encounterId`, `medicationId`, `medicationLabel` do catálogo local, `quantity` positiva, `unit`, `route` e `administeredAt`. |
+
+Quando informados, os componentes de Glasgow são inteiros. A entrada aceita ocular de 1 a 4, verbal de 1 a 5 e motor de 1 a 6. A temperatura aceita de 0 a 100 °C como limite de entrada. A classificação de triagem continua sendo informada pelo profissional.
+
+Cada criação confirmada retorna seu recibo `200` com `version: 1`. Um reenvio da operação devolve o recibo original. O cliente aguarda o recibo da criação pai para enviar um filho. A API responde `409 clinical_dependency_missing` se o vínculo não existir e `409 clinical_entry_exists` quando a criação conflitar com um registro existente. O tablet mantém as pendências em falhas de rede, sessão ou conflito.
+
 ### Catálogo de medicamentos
 
 As rotas exigem `Authorization: Bearer <token>` com o escopo `clinical:sync`. Para `POST`, `PUT` e `DELETE`, o token precisa incluir também `clinical:medications:write`. A API responde `403` quando falta um escopo exigido. `GET /medicamentos` devolve um array com os itens ativos em ordem de código. `GET /medicamentos/{id}` devolve também um item arquivado quando consultado diretamente.
+
+A PWA atualiza o catálogo local ao sincronizar com credencial válida. A cópia no IndexedDB permite selecionar itens sem rede. As administrações guardam o rótulo apresentado ao profissional no momento do registro.
 
 `POST` e `PUT` recebem `code` e `name` obrigatórios e `presentation` opcional. O serviço remove espaços das extremidades, guarda o código em maiúsculas e exige código único inclusive entre itens arquivados. `PUT` recebe os campos completos da edição. Quando a apresentação está vazia ou ausente, ela fica `null`.
 

@@ -10,6 +10,7 @@ Ao entregar um fluxo, adicione uma linha no índice e uma seção `## UC-NN · N
 | UC-04 | [Sincronizar cadastro provisório](#uc-04--sincronizar-cadastro-provisório) |
 | UC-08 | [Editar identificação offline](#uc-08--editar-identificação-offline) |
 | UC-09 | [Manter catálogo de medicamentos pela API](#uc-09--manter-catálogo-de-medicamentos-pela-api) |
+| UC-10 | [Registrar prontuário e atendimento offline](#uc-10--registrar-prontuário-e-atendimento-offline) |
 
 ## UC-03 · Cadastrar pessoa provisória offline
 
@@ -137,4 +138,37 @@ sequenceDiagram
     A-->>P: Retorna 204
     P->>A: Consulta lista e item arquivado
     A-->>P: Exclui arquivado da lista e mantém consulta por UUID
+```
+
+## UC-10 · Registrar prontuário e atendimento offline
+
+- **Ator.** Socorrista no cliente de campo.
+- **Precondições.** A PWA está disponível offline. Existe uma pessoa no dispositivo, inclusive com identificação pendente. Para registrar uma administração, o catálogo local já foi recebido. Envio e recebimento usam sessão clínica válida.
+- **Resultado.** O prontuário, o atendimento e os registros clínicos permanecem consultáveis no dispositivo após reabrir. O servidor preserva vínculos, autoria e identificadores na sincronização.
+- **Fluxo principal.** O socorrista abre a pessoa, cria o prontuário quando necessário e registra o atendimento. Acrescenta sinais vitais e componentes do Glasgow, informa o protocolo e a classificação de triagem e registra medicamentos administrados com os dados informados. A PWA salva cada registro com sua operação. Na reconexão, a confirmação pai libera os envios filhos. A API grava cada registro com o recibo e o evento de autoria.
+- **Exceções verificadas.** Glasgow aceita olhos de 1 a 4, verbal de 1 a 5 e motor de 1 a 6; temperatura aceita de 0 a 100 °C. Falha ao gravar na fila reverte a alteração local. Perda de resposta mantém o mesmo identificador para reenvio e segura os descendentes. Conflito da criação pai mantém a cadeia pendente. Falha de catálogo preserva a cópia anterior.
+- **Evidência.** `node scripts/check-tests.mjs` exercita as rotas, a migração do IndexedDB, o fluxo de tela, as transações locais e o reenvio ordenado com dados sintéticos.
+
+```mermaid
+sequenceDiagram
+    actor S as Socorrista
+    participant P as PWA
+    participant I as IndexedDB
+    participant A as API clínica
+    participant D as PostgreSQL
+
+    S->>P: Registra atendimento e observações sem rede
+    P->>I: Grava cada registro com sua operação
+    S->>P: Reabre a ficha local
+    P->>I: Consulta prontuário e atendimento
+    loop Pessoa, prontuário, atendimento e registros clínicos
+        P->>A: Envia após confirmação da dependência
+        A->>D: Grava registro, recibo e autoria
+        alt Recibo recebido
+            A-->>P: Confirma a operação
+            P->>I: Marca registro e libera operação filha
+        else Conflito ou perda da resposta
+            P->>I: Preserva a operação e os descendentes
+        end
+    end
 ```

@@ -58,7 +58,7 @@ form { gap: 1rem; }
 .field { gap: .4rem; }
 label { font-weight: 600; }
 
-input, select, button {
+input, select, textarea, button {
   width: 100%;
   min-height: 3rem;
   border: 1px solid #667990;
@@ -67,7 +67,7 @@ input, select, button {
   font: inherit;
 }
 
-input, select { color: inherit; background: #fff; }
+input, select, textarea { color: inherit; background: #fff; }
 
 button {
   background: #075985;
@@ -123,9 +123,19 @@ input:disabled { background: #f4f7fa; }
 .identification-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
 .identification-actions button { width: auto; }
 
+.clinical-panel { grid-column: 1 / -1; display: grid; gap: 1rem; }
+.clinical-panel-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: .75rem; }
+.clinical-panel-heading h2, .clinical-panel h3 { margin: 0; }
+.clinical-panel form, .clinical-forms form { padding: 1rem; border: 1px solid #d6e2ec; border-radius: .65rem; }
+.clinical-forms, .clinical-fields { display: grid; gap: 1rem; }
+.clinical-history { margin: .65rem 0; padding-inline-start: 1.25rem; }
+.clinical-history li { margin-block: .65rem; }
+
 @media (min-width: 54rem) {
   .content { grid-template-columns: minmax(18rem, .8fr) minmax(0, 1.2fr); }
   .sync-panel form { grid-template-columns: 1fr auto; align-items: end; }
   .identification-panel form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .identification-panel .error, .identification-actions { grid-column: 1 / -1; }
+  .clinical-panel-heading button { width: auto; }
+  .clinical-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

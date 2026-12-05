@@ -13,5 +13,6 @@ createRoot(container).render(
     databaseName="medical-field"
     prepareOffline={import.meta.env.PROD ? prepareOffline : undefined}
     syncEndpoint={`${clinicalBase}/sync/operations`}
+    catalogEndpoint={`${clinicalBase}/medicamentos`}
   />,
 )

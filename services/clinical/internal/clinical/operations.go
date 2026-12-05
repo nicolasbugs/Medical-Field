@@ -81,6 +81,7 @@ type StoreTx interface {
 	InsertMedication(context.Context, Medication) error
 	UpdateMedication(context.Context, Medication) error
 	ArchiveMedication(context.Context, string, time.Time) error
+	InsertClinicalEntry(context.Context, Actor, Operation, clinicalEntry) error
 }
 
 type Store interface {
@@ -162,6 +163,27 @@ func applyOperation(ctx context.Context, store Store, actor Actor, operation Ope
 	if err != nil {
 		return Receipt{}, ErrInvalidOperation
 	}
+	result, err := confirmOperation(ctx, store, actor, operation, serialized, version, func(tx StoreTx) error {
+		if operation.Action == "create" {
+			return tx.InsertPerson(ctx, operation)
+		}
+		return tx.UpdateIdentification(ctx, operation)
+	})
+	if errors.Is(err, ErrVersionConflict) || errors.Is(err, ErrDocumentExists) {
+		reason := "version_conflict"
+		if errors.Is(err, ErrDocumentExists) {
+			reason = "document_exists"
+		}
+		if conflictErr := store.InTransaction(ctx, func(tx StoreTx) error {
+			return tx.InsertConflict(ctx, actor, operation, reason)
+		}); conflictErr != nil {
+			return Receipt{}, conflictErr
+		}
+	}
+	return result, err
+}
+
+func confirmOperation(ctx context.Context, store Store, actor Actor, operation Operation, serialized []byte, version int, save func(StoreTx) error) (Receipt, error) {
 	checksum := sha256.Sum256(serialized)
 	proposed := StoredReceipt{
 		ProfessionalID: actor.ProfessionalID,
@@ -169,7 +191,7 @@ func applyOperation(ctx context.Context, store Store, actor Actor, operation Ope
 		Result:         Receipt{OperationID: operation.OperationID, ResourceID: operation.ResourceID, Status: "confirmed", Version: version},
 	}
 	result := proposed.Result
-	err = store.InTransaction(ctx, func(tx StoreTx) error {
+	err := store.InTransaction(ctx, func(tx StoreTx) error {
 		reserved, err := tx.ReserveReceipt(ctx, actor, proposed)
 		if err != nil {
 			return err
@@ -188,11 +210,7 @@ func applyOperation(ctx context.Context, store Store, actor Actor, operation Ope
 			result = stored.Result
 			return nil
 		}
-		if operation.Action == "create" {
-			if err := tx.InsertPerson(ctx, operation); err != nil {
-				return err
-			}
-		} else if err := tx.UpdateIdentification(ctx, operation); err != nil {
+		if err := save(tx); err != nil {
 			return err
 		}
 		return tx.InsertAudit(ctx, actor, AuditEvent{
@@ -200,16 +218,5 @@ func applyOperation(ctx context.Context, store Store, actor Actor, operation Ope
 			Action: operation.Action, OccurredAt: operation.CreatedAt,
 		})
 	})
-	if errors.Is(err, ErrVersionConflict) || errors.Is(err, ErrDocumentExists) {
-		reason := "version_conflict"
-		if errors.Is(err, ErrDocumentExists) {
-			reason = "document_exists"
-		}
-		if conflictErr := store.InTransaction(ctx, func(tx StoreTx) error {
-			return tx.InsertConflict(ctx, actor, operation, reason)
-		}); conflictErr != nil {
-			return Receipt{}, conflictErr
-		}
-	}
 	return result, err
 }

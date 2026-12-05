@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 
+import { ClinicalPanel } from './features/clinical/clinical-panel.tsx'
 import { registerProvisionalPerson } from './features/people/register-provisional-person.ts'
 import { PersonIdentificationForm } from './features/people/person-identification-form.tsx'
 import { openFieldDatabase, readPeople, type ProvisionalPerson } from './storage/field-database.ts'
 import { syncPendingPeople } from './sync/sync-pending-people.ts'
+import { refreshMedicationCatalog } from './sync/refresh-medication-catalog.ts'
 
 type LocalState =
   | { status: 'preparing' | 'offline-error' | 'loading' | 'error' }
@@ -21,10 +23,11 @@ const savedAt = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'UTC',
 })
 
-export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operations' }: {
+export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operations', catalogEndpoint }: {
   databaseName: string
   prepareOffline?: () => Promise<void>
   syncEndpoint?: string
+  catalogEndpoint?: string
 }) {
   const [local, setLocal] = useState<LocalState>({ status: prepareOffline ? 'preparing' : 'loading' })
   const [submission, setSubmission] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
@@ -32,10 +35,13 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
   const [syncMessage, setSyncMessage] = useState('')
   const [editingId, setEditingId] = useState<string>()
   const [identificationSaved, setIdentificationSaved] = useState(false)
+  const [clinicalPersonId, setClinicalPersonId] = useState<string>()
+  const [clinicalRevision, setClinicalRevision] = useState(0)
   const sessionCredential = useRef('')
   const syncInProgress = useRef(false)
   const database = local.status === 'ready' ? local.database : undefined
   const editingPerson = local.status === 'ready' ? local.people.find((person) => person.id === editingId) : undefined
+  const clinicalPerson = local.status === 'ready' ? local.people.find((person) => person.id === clinicalPersonId) : undefined
 
   useEffect(() => {
     let active = true
@@ -83,6 +89,11 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
     try {
       const result = await syncPendingPeople(database, syncEndpoint, credential)
       if (result.status === 'session') sessionCredential.current = ''
+      const catalog = catalogEndpoint && (result.status === 'completed' || result.status === 'conflict')
+        ? await refreshMedicationCatalog(database, catalogEndpoint, credential)
+        : undefined
+      if (catalog === 'session') sessionCredential.current = ''
+      if (result.confirmed.length > 0 || catalog === 'completed') setClinicalRevision((revision) => revision + 1)
 
       if (result.confirmed.length > 0) {
         const people = await readPeople(database)
@@ -94,7 +105,11 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
       }
 
       if (result.status === 'completed') {
-        setSyncMessage(result.confirmed.length > 0 ? 'Sincronização concluída.' : 'Nenhum cadastro pendente.')
+        const confirmation = result.confirmed.length > 0 ? 'Sincronização concluída.' : 'Nenhum cadastro pendente.'
+        const catalogMessage = catalog === 'completed' ? ' Catálogo de medicamentos atualizado.'
+          : catalog === 'session' ? ' Informe uma credencial válida para atualizar o catálogo.'
+            : catalog === 'retry' ? ' Não foi possível atualizar o catálogo.' : ''
+        setSyncMessage(confirmation + catalogMessage)
       } else {
         setSyncMessage(syncMessages[result.status])
       }
@@ -104,7 +119,7 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
       syncInProgress.current = false
       setSyncing(false)
     }
-  }, [syncEndpoint])
+  }, [catalogEndpoint, syncEndpoint])
 
   useEffect(() => {
     if (!database) return
@@ -208,11 +223,16 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
                       ? <span className="synced">Sincronizado</span>
                       : <span className="pending">Aguardando sincronização</span>}
                     <button type="button" className="secondary-button edit-identification" onClick={() => {
+                      setClinicalPersonId(undefined)
                       setEditingId(person.id)
                       setIdentificationSaved(false)
                     }}>
                       Editar identificação
                     </button>
+                    <button type="button" className="secondary-button edit-identification" onClick={() => {
+                      setEditingId(undefined)
+                      setClinicalPersonId(person.id)
+                    }}>Abrir prontuário</button>
                   </li>
                 ))}
               </ul>
@@ -225,6 +245,9 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
           <PersonIdentificationForm key={editingPerson.id} database={database} person={editingPerson}
             onSaved={onIdentificationSaved} onClose={() => setEditingId(undefined)} />
         )}
+
+        {database && clinicalPerson && <ClinicalPanel key={clinicalPerson.id} database={database} person={clinicalPerson}
+          syncRevision={clinicalRevision} close={() => setClinicalPersonId(undefined)} />}
 
         <section className="panel sync-panel" aria-labelledby="sync-heading">
           <h2 id="sync-heading">Sincronização</h2>
