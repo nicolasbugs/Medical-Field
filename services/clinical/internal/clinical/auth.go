@@ -33,14 +33,19 @@ func NewJWTVerifier(secret []byte, issuer string, audience string) (VerifyToken,
 	return func(_ context.Context, raw string) (Actor, error) {
 		var claims clinicalClaims
 		token, err := parser.ParseWithClaims(raw, &claims, func(_ *jwt.Token) (any, error) { return key, nil })
-		if err != nil || !token.Valid || !isID(claims.Subject) || !isID(claims.DeviceID) {
+		if err != nil || !token.Valid || !isID(claims.Subject) {
 			return Actor{}, ErrUnauthorized
 		}
 		scopes := strings.Fields(claims.Scope)
-		if !slices.Contains(scopes, "clinical:sync") {
+		canSync := slices.Contains(scopes, "clinical:sync")
+		canRead := canSync || slices.Contains(scopes, "clinical:read")
+		if !canRead {
 			return Actor{}, ErrForbidden
 		}
-		return Actor{ProfessionalID: claims.Subject, DeviceID: claims.DeviceID,
+		if canSync && !isID(claims.DeviceID) {
+			return Actor{}, ErrUnauthorized
+		}
+		return Actor{ProfessionalID: claims.Subject, DeviceID: claims.DeviceID, CanReadClinical: canRead, CanSyncClinical: canSync,
 			CanWriteMedications: slices.Contains(scopes, "clinical:medications:write")}, nil
 	}, nil
 }

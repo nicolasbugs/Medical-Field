@@ -28,6 +28,10 @@ func NewRouter(store Store, verify VerifyToken, logger *slog.Logger, fieldOrigin
 		router.Use(fieldCORS(fieldOrigin))
 	}
 	router.POST(syncPath, requireActor(verify), func(c *gin.Context) {
+		if !c.MustGet("actor").(Actor).CanSyncClinical {
+			writeAPIError(c, ErrForbidden)
+			return
+		}
 		var request struct {
 			Operation
 			Payload json.RawMessage `json:"payload"`
@@ -54,6 +58,7 @@ func NewRouter(store Store, verify VerifyToken, logger *slog.Logger, fieldOrigin
 		c.JSON(http.StatusOK, receipt)
 	})
 	registerMedicationRoutes(router.Group(medicationsPath, requireActor(verify)), store)
+	registerEncounterRoutes(router.Group("/atendimentos", requireActor(verify)), store)
 	return router
 }
 

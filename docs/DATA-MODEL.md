@@ -110,8 +110,10 @@ O serviço de documentos consulta o atendimento confirmado pela API clínica, ge
 
 | Tabela | Campos principais | Chaves e regras |
 | --- | --- | --- |
-| `documents.deliveries` | `id`, `requested_by`, `encounter_id`, destinatário, `status`, `requested_at`, `completed_at` | PK `id`. Registra o resultado da tentativa de envio. |
+| `documents.deliveries` | `id`, `requested_by`, `idempotency_key`, `encounter_id`, destinatário, `status`, `requested_at`, `completed_at` | PK `id`; chave única por profissional. Estados `pending`, `accepted`, `failed` ou `unknown`; repetição da chave não duplica o envio. |
 | `http_access_logs` em cada um dos três schemas | `id`, `request_id`, `occurred_at`, `client_ip`, `professional_id`, `method`, `route`, `status_code`, `duration_ms` | PK `id`. Profissional pode ser nulo em requisições sem identidade comprovada. Registra login e rotas protegidas. Use o modelo da rota e evite credenciais, payload clínico e destinatários no log HTTP. |
+
+A migration `services/documents/migrations/001_documents.sql` cria `documents.deliveries` com estados `pending`, `accepted`, `failed` e `unknown`, além de `documents.http_access_logs`. A chave de idempotência é única junto ao profissional solicitante. Uma resposta SMTP ambígua ou falha ao gravar o resultado mantém `unknown` ou `pending`; repetir a mesma chave consulta o estado salvo sem enviar de novo. O destinatário é armazenado no registro de entrega para rastrear o resultado. Logs HTTP contêm somente metadados da requisição e usam o caminho da rota sem IDs ou dados clínicos.
 
 ## IndexedDB do cliente de campo
 

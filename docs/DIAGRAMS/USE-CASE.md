@@ -11,6 +11,7 @@ Ao entregar um fluxo, adicione uma linha no índice e uma seção `## UC-NN · N
 | UC-08 | [Editar identificação offline](#uc-08--editar-identificação-offline) |
 | UC-09 | [Manter catálogo de medicamentos pela API](#uc-09--manter-catálogo-de-medicamentos-pela-api) |
 | UC-10 | [Registrar prontuário e atendimento offline](#uc-10--registrar-prontuário-e-atendimento-offline) |
+| UC-11 | [Gerar e enviar ficha em PDF de teste](#uc-11--gerar-e-enviar-ficha-em-pdf-de-teste) |
 
 ## UC-03 · Cadastrar pessoa provisória offline
 
@@ -170,5 +171,49 @@ sequenceDiagram
         else Conflito ou perda da resposta
             P->>I: Preserva a operação e os descendentes
         end
+    end
+```
+
+## UC-11 · Gerar e enviar ficha em PDF de teste
+
+- **Ator.** Profissional com sessão fornecida pelo serviço de identidade.
+- **Precondições.** A API clínica confirmou o atendimento; a sessão contém `clinical:read` e `documents:read`, e para envio também `documents:send`. O capturador SMTP local e o banco do serviço de documentos estão configurados.
+- **Resultado.** O portal lista o atendimento, baixa a ficha PDF e, após digitar e confirmar um endereço, envia o mesmo conteúdo PDF ao capturador SMTP. O serviço registra estado e metadados de auditoria sem registrar o endereço ou conteúdo clínico nos logs HTTP.
+- **Fluxo principal exercitado.** O portal lista atendimentos confirmados, baixa a ficha e envia o PDF após confirmação do destinatário. Na integração local, o PostgreSQL 16-alpine recebeu as migrações clínicas 001–004 e a migração de documentos 001. Seis recursos clínicos sintéticos foram confirmados pela API. No navegador, o portal listou um atendimento, baixou o PDF e mostrou `accepted`. A API do Mailpit confirmou a mensagem para `portal@example.com` com um anexo `application/pdf` de 2966 bytes e uma página; o texto extraído do anexo coincidiu com o PDF obtido pela API. A entrega ficou `accepted` no PostgreSQL.
+- **Idempotência exercitada.** Repetir pela API a requisição com a mesma chave e o mesmo profissional retornou o mesmo ID de entrega e manteve a contagem de mensagens no Mailpit, sem gerar um segundo envio. A chave é exclusiva por profissional. Os testes também cobrem chave estável e sua recuperação após recarregar o portal.
+- **Exceções verificadas em testes.** Destinatário inválido ou não confirmado não gera envio. Uma falha SMTP produz estado `unknown`; falha ao persistir o aceite mantém `pending`. Repetir a mesma chave não envia novamente, e alterar destinatário com a mesma chave responde `409`. Os logs não incluem endereço ou conteúdo clínico.
+- **Evidência e limite.** `node scripts/check-tests.mjs` passou localmente e na VM, assim como os builds das duas aplicações. A [receita reproduzível local](../DOCKER.md#reproduzir-a-integração-do-uc-11) foi executada em banco isolado: seis operações sintéticas confirmadas, lista com um atendimento, PDF HTTP 200 de 2972 bytes, envio `accepted`, replay com o mesmo ID e contagem Mailpit estável em três mensagens; o anexo era um `application/pdf` de 2972 bytes e o PostgreSQL registrou `accepted`. Na VM Univates, a API confirmou pessoa, prontuário e atendimento sintéticos; a API de documentos retornou PDF HTTP 200 de 3002 bytes, registrou o envio como `accepted`, e o Mailpit recebeu o anexo `application/pdf` de 3002 bytes para `portal@example.com`. Com o mesmo profissional e a mesma chave, o replay retornou o mesmo ID sem aumentar a contagem de mensagens. No navegador da VM, o portal listou atendimentos confirmados, baixou a ficha e exibiu o aceite do envio; o Mailpit confirmou o anexo PDF. A sessão usada na apresentação foi sintética; a integração com o serviço de identidade e o roteiro integral de apresentação ainda estão pendentes.
+
+```mermaid
+sequenceDiagram
+    actor P as Profissional
+    participant U as Portal
+    participant D as API de documentos
+    participant C as API clínica
+    participant S as SMTP local de testes
+    participant DB as PostgreSQL documents
+
+    P->>U: Aplica token de sessão em memória
+    U->>D: Lista atendimentos com Bearer
+    D->>C: Consulta lista confirmada com o mesmo token
+    C-->>D: Atendimentos persistidos
+    D-->>U: Lista autorizada
+    P->>U: Seleciona atendimento e baixa PDF
+    U->>D: GET ficha.pdf com Bearer
+    D->>C: Consulta registros clínicos confirmados
+    C-->>D: Pessoa, sinais vitais, triagem e medicamentos
+    D-->>U: PDF da ficha
+    P->>U: Digita e confirma destinatário
+    U->>D: POST envios com chave UUID e confirmação
+    D->>DB: Consulta chave por profissional
+    alt Chave já registrada
+        D-->>U: Retorna estado salvo sem novo SMTP
+    else Chave nova
+        D->>C: Consulta atendimento confirmado
+        D->>DB: Reserva chave com estado pending
+        D->>S: Envia anexo PDF
+        S-->>D: Aceita mensagem
+        D->>DB: Atualiza entrega accepted
+        D-->>U: Retorna estado sem dados clínicos no log
     end
 ```

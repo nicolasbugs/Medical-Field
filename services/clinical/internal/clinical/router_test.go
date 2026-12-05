@@ -16,8 +16,10 @@ import (
 )
 
 var deviceID = "11111111-1111-4111-8111-111111111111"
-var firstActor = Actor{ProfessionalID: "22222222-2222-4222-8222-222222222222", DeviceID: deviceID}
-var secondActor = Actor{ProfessionalID: "33333333-3333-4333-8333-333333333333", DeviceID: deviceID}
+var firstActor = Actor{ProfessionalID: "22222222-2222-4222-8222-222222222222", DeviceID: deviceID,
+	CanReadClinical: true, CanSyncClinical: true}
+var secondActor = Actor{ProfessionalID: "33333333-3333-4333-8333-333333333333", DeviceID: deviceID,
+	CanReadClinical: true, CanSyncClinical: true}
 var personID = "44444444-4444-4444-8444-444444444444"
 var operationID = "55555555-5555-4555-8555-555555555555"
 
@@ -291,5 +293,58 @@ func TestIdentificationRequiresCompleteFieldsAndRejectsDuplicateDocument(t *test
 	expectStatus(t, duplicate, http.StatusConflict)
 	if !strings.Contains(duplicate.Body.String(), `"document_exists"`) || store.people[second.ResourceID].IdentificationStatus != "pending" {
 		t.Fatalf("expected unchanged provisional person and duplicate document conflict, got %s", duplicate.Body)
+	}
+}
+
+func TestConfirmedEncounterListRequiresAuthorization(t *testing.T) {
+	router := NewRouter(newMemoryStore(), verifyTestToken, slog.New(slog.NewJSONHandler(io.Discard, nil)), "")
+	request := httptest.NewRequest(http.MethodGet, "/atendimentos", nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	expectStatus(t, response, http.StatusUnauthorized)
+
+	request = httptest.NewRequest(http.MethodGet, "/atendimentos", nil)
+	request.Header.Set("Authorization", "Bearer first")
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	expectStatus(t, response, http.StatusOK)
+	if strings.TrimSpace(response.Body.String()) != `[]` {
+		t.Fatalf("empty authorized encounter list = %s, want []", response.Body.String())
+	}
+}
+
+func TestConfirmedEncounterDetailsIncludeClinicalEntries(t *testing.T) {
+	store := newMemoryStore()
+	store.medications["11111111-1111-4111-8111-111111111141"] = Medication{ID: "11111111-1111-4111-8111-111111111141", Name: "Medicamento sintético", Active: true}
+	router := NewRouter(store, verifyTestToken, slog.New(slog.NewJSONHandler(io.Discard, nil)), "")
+	person := provisionalCreation()
+	name := "Pessoa Sintética"
+	person.Payload.FullName = &name
+	expectStatus(t, postOperation(t, router, "first", person), http.StatusOK)
+	expectStatus(t, postOperation(t, router, "first", clinicalCommand("11111111-1111-4111-8111-111111111121", "medical-record", testRecordID,
+		map[string]any{"personId": personID})), http.StatusOK)
+	expectStatus(t, postOperation(t, router, "first", clinicalCommand("11111111-1111-4111-8111-111111111122", "encounter", testEncounterID,
+		map[string]any{"medicalRecordId": testRecordID, "occurredAt": "2026-12-05T12:00:00Z", "notes": "Atendimento sintético"})), http.StatusOK)
+	expectStatus(t, postOperation(t, router, "first", clinicalCommand("11111111-1111-4111-8111-111111111124", "assessment", "11111111-1111-4111-8111-111111111134",
+		map[string]any{"encounterId": testEncounterID, "observedAt": "2026-12-05T12:01:00Z", "heartRate": 78, "glasgowEye": 4})), http.StatusOK)
+	expectStatus(t, postOperation(t, router, "first", clinicalCommand("11111111-1111-4111-8111-111111111126", "triage-assessment", "11111111-1111-4111-8111-111111111136",
+		map[string]any{"encounterId": testEncounterID, "assessedAt": "2026-12-05T12:02:00Z", "protocolCode": "START", "classificationCode": "Verde"})), http.StatusOK)
+	expectStatus(t, postOperation(t, router, "first", clinicalCommand("11111111-1111-4111-8111-111111111127", "medication-administration", "11111111-1111-4111-8111-111111111137",
+		map[string]any{"encounterId": testEncounterID, "medicationId": "11111111-1111-4111-8111-111111111141", "medicationLabel": "Medicamento sintético", "quantity": 1, "unit": "dose", "route": "oral", "administeredAt": "2026-12-05T12:03:00Z"})), http.StatusOK)
+
+	request := httptest.NewRequest(http.MethodGet, "/atendimentos/"+testEncounterID, nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	expectStatus(t, response, http.StatusUnauthorized)
+
+	request = httptest.NewRequest(http.MethodGet, "/atendimentos/"+testEncounterID, nil)
+	request.Header.Set("Authorization", "Bearer first")
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	expectStatus(t, response, http.StatusOK)
+	for _, field := range []string{`"fullName":"Pessoa Sintética"`, `"notes":"Atendimento sintético"`, `"heartRate":78`, `"glasgowEye":4`, `"protocolCode":"START"`, `"classificationCode":"Verde"`, `"medicationLabel":"Medicamento sintético"`} {
+		if !strings.Contains(response.Body.String(), field) {
+			t.Errorf("encounter response is missing %s: %s", field, response.Body.String())
+		}
 	}
 }

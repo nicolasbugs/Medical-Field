@@ -81,8 +81,12 @@ Os caminhos são propostas a validar com o primeiro fluxo. O login recebe creden
 | Clínico | `PATCH /pessoas/{id}/identificacao` | Completa a identificação pelo portal com controle de versão |
 | Clínico | `POST /sync/operations` | Resultado por operação, com confirmação, conflito ou rejeição |
 | Clínico | `POST /audit/offline-events` | Recebimento idempotente de eventos locais |
-| Documentos | `GET /atendimentos/{id}/ficha.pdf` | Ficha do atendimento confirmado com conteúdo `application/pdf` |
-| Documentos | `POST /atendimentos/{id}/envios` | Envio da ficha confirmada ao destinatário informado |
+| Clínico | `GET /atendimentos`, `GET /atendimentos/{id}` | Consulta de atendimentos confirmados e seus registros clínicos; exige `clinical:read` ou `clinical:sync` |
+| Documentos | `GET /atendimentos` | Lista atendimentos consultados pela API clínica; exige `documents:read` e `clinical:read` |
+| Documentos | `GET /atendimentos/{id}/ficha.pdf` | Ficha do atendimento confirmado com conteúdo `application/pdf`; exige `documents:read` e `clinical:read` |
+| Documentos | `POST /atendimentos/{id}/envios` | Exige `Idempotency-Key` UUID, destinatário e `confirmRecipient: true`; anexa o PDF e registra `pending`, `accepted`, `failed` ou `unknown`; exige `documents:send` e `clinical:read` |
+
+A API de documentos repassa o token Bearer à API clínica. O portal mantém o token de uma sessão fornecida pelo serviço de identidade somente em memória; esta entrega não cria endpoint nem mecanismo próprio de autenticação. Para envio, o portal mantém a chave UUID, o UUID do atendimento e o destinatário em `sessionStorage` enquanto o resultado estiver `pending` ou `unknown`, restaura a intenção após recarregar e bloqueia a alteração dos campos para preservar o payload da repetição. Limpa os dados quando recebe estado terminal. A chave é única por profissional; mesma chave com atendimento e destinatário iguais devolve o estado persistido sem nova tentativa SMTP, e conteúdo divergente responde `409 idempotency_key_conflict`. Um estado `pending` ou `unknown` requer conferência da caixa capturadora e reconciliação antes de iniciar outra tentativa com chave diferente. `documents.deliveries` guarda a chave, o destinatário e o resultado da tentativa. `documents.http_access_logs` registra rota e metadados, sem destinatário nem conteúdo da ficha. O SMTP do serviço aceita somente a porta local `1025` do capturador. Consulte [configuração de desenvolvimento](DOCKER.md#capturador-smtp-de-desenvolvimento).
 
 O contrato de sincronização atende à criação de pessoa, prontuário e atendimento e à edição da identificação pela PWA. Aceita também aferições, triagem declarada e administrações de medicamento vinculadas ao atendimento.
 
@@ -215,3 +219,7 @@ Cada item precisa de evidência executada. Registre o fluxo, o comando ou teste 
 - [ ] Baixar a ficha em PDF e verificar o recebimento do e-mail com o anexo.
 - [ ] Demonstrar os [seis padrões de projeto](ARCHITECTURE.md#padrões-de-projeto) com caminhos de código e evidências executadas.
 - [ ] Registrar cada fluxo entregue no [catálogo de casos de uso](DIAGRAMS/USE-CASE.md).
+
+### Portal, PDF e entrega de teste
+
+O portal mínimo em `apps/portal` consulta a API de documentos usando a sessão já autenticada, lista atendimentos confirmados, permite baixar PDF e enviar a ficha com destinatário digitado e confirmação explícita. O resultado `accepted` significa que o SMTP capturador aceitou a mensagem. Execute `npm ci`, `npm run test` e `npm run build` em `apps/portal`. No serviço Python, instale `.[test]`, configure as variáveis descritas em `services/documents/README.md` e rode `python -m pytest`. A migration `services/documents/migrations/001_documents.sql` cria entregas e logs HTTP. O Mailpit local é acessível na interface `http://127.0.0.1:8025`.

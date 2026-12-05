@@ -1,4 +1,6 @@
 [
   { "directory": "apps/field", "runner": "npm" },
-  { "directory": "services/clinical", "runner": "go" }
+  { "directory": "apps/portal", "runner": "npm" },
+  { "directory": "services/clinical", "runner": "go" },
+  { "directory": "services/documents", "runner": "pytest" }
 ]
