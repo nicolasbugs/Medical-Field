@@ -26,8 +26,9 @@ var (
 )
 
 type Actor struct {
-	ProfessionalID string
-	DeviceID       string
+	ProfessionalID      string
+	DeviceID            string
+	CanWriteMedications bool
 }
 
 type PersonPayload struct {
@@ -62,17 +63,30 @@ type StoredReceipt struct {
 	Result         Receipt
 }
 
+type AuditEvent struct {
+	OperationID  string
+	ResourceType string
+	ResourceID   string
+	Action       string
+	OccurredAt   time.Time
+}
+
 type StoreTx interface {
 	ReserveReceipt(context.Context, Actor, StoredReceipt) (bool, error)
 	ReadReceipt(context.Context, Actor, string) (StoredReceipt, error)
 	InsertPerson(context.Context, Operation) error
 	UpdateIdentification(context.Context, Operation) error
-	InsertAudit(context.Context, Actor, Operation) error
+	InsertAudit(context.Context, Actor, AuditEvent) error
 	InsertConflict(context.Context, Actor, Operation, string) error
+	InsertMedication(context.Context, Medication) error
+	UpdateMedication(context.Context, Medication) error
+	ArchiveMedication(context.Context, string, time.Time) error
 }
 
 type Store interface {
 	InTransaction(context.Context, func(StoreTx) error) error
+	ListActiveMedications(context.Context) ([]Medication, error)
+	ReadMedication(context.Context, string) (Medication, error)
 }
 
 func isID(value string) bool {
@@ -181,7 +195,10 @@ func applyOperation(ctx context.Context, store Store, actor Actor, operation Ope
 		} else if err := tx.UpdateIdentification(ctx, operation); err != nil {
 			return err
 		}
-		return tx.InsertAudit(ctx, actor, operation)
+		return tx.InsertAudit(ctx, actor, AuditEvent{
+			OperationID: operation.OperationID, ResourceType: operation.ResourceType, ResourceID: operation.ResourceID,
+			Action: operation.Action, OccurredAt: operation.CreatedAt,
+		})
 	})
 	if errors.Is(err, ErrVersionConflict) || errors.Is(err, ErrDocumentExists) {
 		reason := "version_conflict"

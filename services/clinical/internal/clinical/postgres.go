@@ -81,13 +81,13 @@ func (p postgresTx) UpdateIdentification(ctx context.Context, operation Operatio
 	return err
 }
 
-func (p postgresTx) InsertAudit(ctx context.Context, actor Actor, operation Operation) error {
+func (p postgresTx) InsertAudit(ctx context.Context, actor Actor, event AuditEvent) error {
 	_, err := p.tx.Exec(ctx, `
 		INSERT INTO clinical.audit_events
 			(actor_id, device_id, action, resource_type, resource_id, operation_id, occurred_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		actor.ProfessionalID, actor.DeviceID, operation.Action, operation.ResourceType,
-		operation.ResourceID, operation.OperationID, operation.CreatedAt)
+		actor.ProfessionalID, actor.DeviceID, event.Action, event.ResourceType,
+		event.ResourceID, event.OperationID, event.OccurredAt)
 	return err
 }
 
