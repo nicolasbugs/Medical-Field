@@ -50,24 +50,26 @@ func verifyTestToken(_ context.Context, token string) (Actor, error) {
 }
 
 type memoryTx struct {
-	receipts    map[[2]string]StoredReceipt
-	people      map[string]PersonPayload
-	versions    map[string]int
-	conflicts   map[[2]string]string
-	medications map[string]Medication
-	audit       []Actor
-	auditEvents []AuditEvent
-	auditErr    error
+	receipts        map[[2]string]StoredReceipt
+	people          map[string]PersonPayload
+	versions        map[string]int
+	conflicts       map[[2]string]string
+	medications     map[string]Medication
+	clinicalEntries map[string]clinicalEntry
+	audit           []Actor
+	auditEvents     []AuditEvent
+	auditErr        error
 }
 
 func newMemoryStore() *memoryTx {
 	return &memoryTx{receipts: make(map[[2]string]StoredReceipt), people: make(map[string]PersonPayload),
-		versions: make(map[string]int), conflicts: make(map[[2]string]string), medications: make(map[string]Medication)}
+		versions: make(map[string]int), conflicts: make(map[[2]string]string), medications: make(map[string]Medication),
+		clinicalEntries: make(map[string]clinicalEntry)}
 }
 
 func (m *memoryTx) InTransaction(_ context.Context, execute func(StoreTx) error) error {
 	tx := &memoryTx{receipts: maps.Clone(m.receipts), people: maps.Clone(m.people), versions: maps.Clone(m.versions),
-		conflicts: maps.Clone(m.conflicts), medications: maps.Clone(m.medications), audit: append([]Actor(nil), m.audit...),
+		conflicts: maps.Clone(m.conflicts), medications: maps.Clone(m.medications), clinicalEntries: maps.Clone(m.clinicalEntries), audit: append([]Actor(nil), m.audit...),
 		auditEvents: append([]AuditEvent(nil), m.auditEvents...), auditErr: m.auditErr}
 	if err := execute(tx); err != nil {
 		return err
@@ -75,6 +77,7 @@ func (m *memoryTx) InTransaction(_ context.Context, execute func(StoreTx) error)
 	m.receipts, m.people, m.audit = tx.receipts, tx.people, tx.audit
 	m.versions, m.conflicts = tx.versions, tx.conflicts
 	m.medications, m.auditEvents = tx.medications, tx.auditEvents
+	m.clinicalEntries = tx.clinicalEntries
 	return nil
 }
 

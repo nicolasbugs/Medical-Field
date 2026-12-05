@@ -1,6 +1,7 @@
 package clinical
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,13 +28,24 @@ func NewRouter(store Store, verify VerifyToken, logger *slog.Logger, fieldOrigin
 		router.Use(fieldCORS(fieldOrigin))
 	}
 	router.POST(syncPath, requireActor(verify), func(c *gin.Context) {
-		var operation Operation
-		if !decodeJSON(c, &operation) {
+		var request struct {
+			Operation
+			Payload json.RawMessage `json:"payload"`
+		}
+		if !decodeJSON(c, &request) {
 			writeAPIError(c, ErrInvalidOperation)
 			return
 		}
 		actor := c.MustGet("actor").(Actor)
-		receipt, err := applyOperation(c.Request.Context(), store, actor, operation)
+		var receipt Receipt
+		var err error
+		if request.ResourceType != "person" {
+			receipt, err = applyClinicalOperation(c.Request.Context(), store, actor, request.Operation, request.Payload)
+		} else if decodeStrictJSON(bytes.NewReader(request.Payload), &request.Operation.Payload) {
+			receipt, err = applyOperation(c.Request.Context(), store, actor, request.Operation)
+		} else {
+			err = ErrInvalidOperation
+		}
 		if err != nil {
 			writeAPIError(c, err)
 			return
@@ -46,9 +58,13 @@ func NewRouter(store Store, verify VerifyToken, logger *slog.Logger, fieldOrigin
 }
 
 func decodeJSON(c *gin.Context, value any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
+	return c.ContentType() == "application/json" && decodeStrictJSON(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10), value)
+}
+
+func decodeStrictJSON(reader io.Reader, value any) bool {
+	decoder := json.NewDecoder(reader)
 	decoder.DisallowUnknownFields()
-	return c.ContentType() == "application/json" && decoder.Decode(value) == nil && decoder.Decode(new(any)) == io.EOF
+	return decoder.Decode(value) == nil && decoder.Decode(new(any)) == io.EOF
 }
 
 func requireActor(verify VerifyToken) gin.HandlerFunc {
@@ -87,6 +103,10 @@ func writeAPIError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "version_conflict"
 	case errors.Is(err, ErrDocumentExists):
 		status, code = http.StatusConflict, "document_exists"
+	case errors.Is(err, ErrClinicalDependency):
+		status, code = http.StatusConflict, "clinical_dependency_missing"
+	case errors.Is(err, ErrClinicalEntryExists):
+		status, code = http.StatusConflict, "clinical_entry_exists"
 	case errors.Is(err, ErrInvalidMedication):
 		status, code = http.StatusBadRequest, "invalid_medication"
 	case errors.Is(err, ErrMedicationNotFound):
@@ -109,8 +129,8 @@ func accessLog(logger *slog.Logger) gin.HandlerFunc {
 			professionalID = actor.(Actor).ProfessionalID
 		}
 		route := c.FullPath()
-		if route == "" && c.Request.Method == http.MethodOptions && c.Request.URL.Path == syncPath {
-			route = syncPath
+		if route == "" && c.Request.Method == http.MethodOptions && allowedFieldMethod(c.Request.URL.Path) != "" {
+			route = c.Request.URL.Path
 		}
 		logger.Info("http_request", "client_ip", c.ClientIP(), "professional_id", professionalID,
 			"method", c.Request.Method, "route", route, "status", c.Writer.Status(),
@@ -123,14 +143,25 @@ func fieldCORS(origin string) gin.HandlerFunc {
 		c.Writer.Header().Add("Vary", "Origin")
 		if c.GetHeader("Origin") == origin {
 			c.Header("Access-Control-Allow-Origin", origin)
-			if c.Request.Method == http.MethodOptions && c.Request.URL.Path == syncPath &&
-				c.GetHeader("Access-Control-Request-Method") == http.MethodPost {
-				c.Header("Access-Control-Allow-Methods", http.MethodPost)
+			method := allowedFieldMethod(c.Request.URL.Path)
+			if c.Request.Method == http.MethodOptions && method != "" && c.GetHeader("Access-Control-Request-Method") == method {
+				c.Header("Access-Control-Allow-Methods", method)
 				c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
 				c.AbortWithStatus(http.StatusNoContent)
 				return
 			}
 		}
 		c.Next()
+	}
+}
+
+func allowedFieldMethod(path string) string {
+	switch path {
+	case syncPath:
+		return http.MethodPost
+	case medicationsPath:
+		return http.MethodGet
+	default:
+		return ""
 	}
 }

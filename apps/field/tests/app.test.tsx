@@ -31,9 +31,9 @@ async function closeApp() {
   root = undefined
 }
 
-async function openApp(databaseName: string, prepareOffline?: () => Promise<void>) {
+async function openApp(databaseName: string, prepareOffline?: () => Promise<void>, catalogEndpoint?: string) {
   root = createRoot(container)
-  await act(async () => root?.render(<App databaseName={databaseName} prepareOffline={prepareOffline} />))
+  await act(async () => root?.render(<App databaseName={databaseName} prepareOffline={prepareOffline} catalogEndpoint={catalogEndpoint} />))
 }
 
 async function expectEventually(assertion: () => void) {
@@ -160,5 +160,71 @@ it('permite completar a identificação no dispositivo e recupera o cadastro ao 
   await expectEventually(() => {
     expect(container.querySelector('li')?.textContent).toContain('Pessoa Sintética')
     expect(container.querySelector('li')?.textContent).toContain('Aguardando sincronização')
+  })
+})
+
+it('cria prontuário e atendimento para pessoa não identificada e recupera a ficha local', async () => {
+  const databaseName = randomUUID()
+  const medicationId = randomUUID()
+  const catalog = vi.fn(async () => Response.json([{ id: medicationId, code: 'TESTE', name: 'Medicamento sintético', active: true }]))
+  vi.stubGlobal('fetch', catalog)
+  const button = (label: string) => Array.from(container.querySelectorAll('button')).find((item) => item.textContent === label)
+  const click = async (label: string) => {
+    await expectEventually(() => expect(button(label)).toBeDefined())
+    await act(async () => button(label)!.click())
+  }
+  await openApp(databaseName, undefined, '/medicamentos')
+  await expectEventually(() => expect(button('Sincronizar')?.disabled).toBe(false))
+  container.querySelector<HTMLInputElement>('input[name="credential"]')!.value = 'sintético'
+  await click('Sincronizar')
+  await expectEventually(() => expect(container.textContent).toContain('Catálogo de medicamentos atualizado.'))
+  await submit()
+  await expectEventually(() => expect(container.querySelector('li')?.textContent).toContain('Pessoa não identificada'))
+  await click('Abrir prontuário')
+  await click('Criar prontuário')
+  await expectEventually(() => expect(container.querySelector('textarea[name="notes"]')).not.toBeNull())
+  container.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!.value = 'Ocorrência de verificação sintética'
+  await click('Salvar atendimento')
+  await expectEventually(() => expect(container.textContent).toContain('Ocorrência de verificação sintética'))
+  const field = (name: string, value: string) => {
+    container.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`)!.value = value
+  }
+  await expectEventually(() => expect(button('Salvar avaliação')).toBeDefined())
+  for (const [name, min, max] of [['glasgowEye', '1', '4'], ['glasgowVerbal', '1', '5'], ['glasgowMotor', '1', '6'], ['temperature', '0', '100']]) {
+    const measurement = container.querySelector<HTMLInputElement>(`input[name="${name}"]`)!
+    expect(measurement.min).toBe(min)
+    expect(measurement.max).toBe(max)
+    measurement.value = String(Number(min) - 1)
+    expect(measurement.checkValidity()).toBe(false)
+    measurement.value = String(Number(max))
+    expect(measurement.checkValidity()).toBe(true)
+    measurement.value = ''
+  }
+  field('heartRate', '78')
+  field('glasgowEye', '4')
+  await click('Salvar avaliação')
+  await expectEventually(() => expect(container.textContent).toContain('Frequência cardíaca (bpm) 78'))
+  field('protocolCode', 'START')
+  field('classificationCode', 'Classificação sintética')
+  await click('Salvar triagem')
+  await expectEventually(() => expect(container.textContent).toContain('Classificação sintética'))
+  field('medicationId', medicationId)
+  field('quantity', '0.5')
+  field('unit', 'unidade de teste')
+  field('route', 'via informada')
+  await click('Salvar administração')
+  await expectEventually(() => expect(container.textContent).toContain('0.5 unidade de teste'))
+  expect(catalog).toHaveBeenCalledOnce()
+
+  await closeApp()
+  await openApp(databaseName)
+  await click('Abrir prontuário')
+  await expectEventually(() => {
+    expect(container.textContent).toContain('Ocorrência de verificação sintética')
+    expect(container.textContent).toContain('Sinais vitais e Glasgow')
+    expect(container.textContent).toContain('Identificação pendente')
+    expect(container.textContent).toContain('Frequência cardíaca (bpm) 78')
+    expect(container.textContent).toContain('Classificação sintética')
+    expect(container.textContent).toContain('0.5 unidade de teste')
   })
 })

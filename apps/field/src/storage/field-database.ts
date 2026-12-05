@@ -1,4 +1,7 @@
-const schemaVersion = 2
+import { createClinicalStores, type PendingClinicalCreation } from './clinical-database.ts'
+import { committedWrite } from './indexed-db.ts'
+
+const schemaVersion = 3
 
 export type PersonIdentification = {
   identificationStatus: 'pending' | 'identified'
@@ -34,6 +37,7 @@ type PendingIdentificationUpdate = Omit<PendingPersonCreation, 'action' | 'paylo
 }
 
 export type PendingPersonOperation = PendingPersonCreation | PendingIdentificationUpdate
+export type PendingOperation = PendingPersonOperation | PendingClinicalCreation
 
 export type PersonCreationReceipt = {
   operationId: string
@@ -53,6 +57,7 @@ export function openFieldDatabase(name: string): Promise<IDBDatabase> {
       if (event.oldVersion < 2) {
         request.transaction!.objectStore('outbox').createIndex('resourceId', 'resourceId')
       }
+      if (event.oldVersion < 3) createClinicalStores(request.result)
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
@@ -71,21 +76,7 @@ export function readPeople(database: IDBDatabase): Promise<ProvisionalPerson[]> 
 }
 
 function writePeopleAndOutbox(database: IDBDatabase, write: (transaction: IDBTransaction) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(['people', 'outbox'], 'readwrite')
-    let writeError: unknown
-    transaction.oncomplete = () => resolve()
-    transaction.onabort = () => {
-      reject(writeError ?? transaction.error ?? new DOMException('A gravação local foi interrompida.', 'AbortError'))
-    }
-
-    try {
-      write(transaction)
-    } catch (error) {
-      writeError = error
-      transaction.abort()
-    }
-  })
+  return committedWrite(database, ['people', 'outbox'], write)
 }
 
 export function writePersonCreation(
@@ -141,13 +132,15 @@ function previousOperationId(operation: PendingPersonOperation): string | undefi
   return 'previousOperationId' in operation ? operation.previousOperationId : undefined
 }
 
-export function readReadyPersonOperations(database: IDBDatabase): Promise<PendingPersonOperation[]> {
+export function readReadyOperations(database: IDBDatabase): Promise<PendingOperation[]> {
   return new Promise((resolve, reject) => {
     const request = database.transaction('outbox').objectStore('outbox').getAll()
     request.onsuccess = () => {
-      const operations: PendingPersonOperation[] = request.result
+      const operations: PendingOperation[] = request.result
+      const queued = new Set(operations.map((operation) => operation.operationId))
       resolve(operations
-        .filter((operation) => operation.status === 'pending' && operation.resourceType === 'person' && !previousOperationId(operation))
+        .filter((operation) => operation.resourceType === 'person' ? !previousOperationId(operation)
+          : !operation.prerequisiteOperationId || !queued.has(operation.prerequisiteOperationId))
         .sort((first, second) => first.createdAt.localeCompare(second.createdAt)))
     }
     request.onerror = () => reject(request.error)

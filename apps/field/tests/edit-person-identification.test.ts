@@ -95,7 +95,7 @@ it('atualiza a versão 1 do IndexedDB e mantém pessoas e operações anteriores
 
   const upgraded = await openFieldDatabase(databaseName)
   context.onTestFinished(() => upgraded.close())
-  expect(upgraded.version).toBe(2)
+  expect(upgraded.version).toBe(3)
   expect(await readPeople(upgraded)).toEqual([created])
   expect(await readQueue(upgraded)).toEqual(olderQueue)
   await editPersonIdentification(upgraded, created.id, { fullName: 'Nome Local Sintético' })

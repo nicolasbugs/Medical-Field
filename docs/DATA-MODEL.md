@@ -79,6 +79,8 @@ erDiagram
 | `clinical.medications` | `id`, `code`, `name`, `presentation`, `active`, `updated_at` | PK `id`. A migração `003_medications.sql` cria a tabela. O código é único sem distinção entre maiúsculas e minúsculas. O arquivamento preserva o UUID e suas referências. |
 | `clinical.medication_administrations` | `id`, `encounter_id`, `medication_id`, `medication_label`, `quantity`, `unit`, `route`, `administered_at`, `recorded_by` | FKs atendimento e medicamento. Quantidade positiva. Rótulo preservado conforme o registro, inclusive após alteração do catálogo. |
 
+A migração `004_clinical_encounters.sql` acrescenta prontuários, atendimentos e registros clínicos. Cada tabela mantém as chaves estrangeiras de domínio. Os recibos podem referenciar qualquer recurso clínico. A migração preserva as pessoas, o catálogo e os recibos existentes.
+
 ### Sincronização e auditoria clínica
 
 ```mermaid
@@ -158,6 +160,8 @@ As referências no IndexedDB são verificadas pelo repositório local.
 O repositório valida referências entre stores e controla a versão do schema. A transação de alteração cobre o registro, a outbox e os eventos locais associados. A atualização do cliente preserva as pendências de versões anteriores do banco.
 
 A versão 2 do IndexedDB adiciona o índice `resourceId` à `outbox` e preserva as pessoas e as operações da versão 1. A edição pendente pode referenciar `previousOperationId`. Ao gravar um recibo, a PWA usa a versão confirmada para preencher a base da próxima edição, na mesma transação que retira a operação anterior da fila.
+
+A versão 3 acrescenta as stores de prontuários, atendimentos, registros clínicos e medicamentos. Preserva as pessoas e a fila da versão 2. Uma criação filha mantém `prerequisiteOperationId` local enquanto a criação pai estiver na fila. O recibo pai confirma o registro e retira sua operação da fila na mesma transação, liberando o próximo envio. O catálogo é substituído em uma única transação após resposta válida da API.
 
 ## Contrato entre os bancos
 
