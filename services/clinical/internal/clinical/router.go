@@ -28,42 +28,48 @@ func NewRouter(store Store, verify VerifyToken, logger *slog.Logger, fieldOrigin
 	}
 	router.POST(syncPath, requireActor(verify), func(c *gin.Context) {
 		var operation Operation
-		decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
-		decoder.DisallowUnknownFields()
-		if c.ContentType() != "application/json" || decoder.Decode(&operation) != nil || decoder.Decode(new(any)) != io.EOF {
-			writeOperationError(c, ErrInvalidOperation)
+		if !decodeJSON(c, &operation) {
+			writeAPIError(c, ErrInvalidOperation)
 			return
 		}
 		actor := c.MustGet("actor").(Actor)
 		receipt, err := applyOperation(c.Request.Context(), store, actor, operation)
 		if err != nil {
-			writeOperationError(c, err)
+			writeAPIError(c, err)
 			return
 		}
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, receipt)
 	})
+	registerMedicationRoutes(router.Group(medicationsPath, requireActor(verify)), store)
 	return router
+}
+
+func decodeJSON(c *gin.Context, value any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	return c.ContentType() == "application/json" && decoder.Decode(value) == nil && decoder.Decode(new(any)) == io.EOF
 }
 
 func requireActor(verify VerifyToken) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		credential := strings.Fields(c.GetHeader("Authorization"))
 		if len(credential) != 2 || !strings.EqualFold(credential[0], "Bearer") {
-			writeOperationError(c, ErrUnauthorized)
+			writeAPIError(c, ErrUnauthorized)
 			return
 		}
 		actor, err := verify(c.Request.Context(), credential[1])
 		if err != nil {
-			writeOperationError(c, err)
+			writeAPIError(c, err)
 			return
 		}
 		c.Set("actor", actor)
+		c.Header("Cache-Control", "no-store")
 		c.Next()
 	}
 }
 
-func writeOperationError(c *gin.Context, err error) {
+func writeAPIError(c *gin.Context, err error) {
 	status, code := http.StatusInternalServerError, "internal_error"
 	switch {
 	case errors.Is(err, ErrInvalidOperation):
@@ -81,6 +87,14 @@ func writeOperationError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "version_conflict"
 	case errors.Is(err, ErrDocumentExists):
 		status, code = http.StatusConflict, "document_exists"
+	case errors.Is(err, ErrInvalidMedication):
+		status, code = http.StatusBadRequest, "invalid_medication"
+	case errors.Is(err, ErrMedicationNotFound):
+		status, code = http.StatusNotFound, "medication_not_found"
+	case errors.Is(err, ErrMedicationArchived):
+		status, code = http.StatusConflict, "medication_archived"
+	case errors.Is(err, ErrMedicationCodeUsed):
+		status, code = http.StatusConflict, "medication_code_exists"
 	}
 	c.Header("Cache-Control", "no-store")
 	c.AbortWithStatusJSON(status, gin.H{"code": code})

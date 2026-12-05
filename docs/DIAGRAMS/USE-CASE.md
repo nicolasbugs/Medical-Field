@@ -9,6 +9,7 @@ Ao entregar um fluxo, adicione uma linha no índice e uma seção `## UC-NN · N
 | UC-03 | [Cadastrar pessoa provisória offline](#uc-03--cadastrar-pessoa-provisória-offline) |
 | UC-04 | [Sincronizar cadastro provisório](#uc-04--sincronizar-cadastro-provisório) |
 | UC-08 | [Editar identificação offline](#uc-08--editar-identificação-offline) |
+| UC-09 | [Manter catálogo de medicamentos pela API](#uc-09--manter-catálogo-de-medicamentos-pela-api) |
 
 ## UC-03 · Cadastrar pessoa provisória offline
 
@@ -111,4 +112,29 @@ sequenceDiagram
         A-->>P: Retorna 409
         P-->>S: Informa o conflito e mantém a edição pendente
     end
+```
+
+## UC-09 · Manter catálogo de medicamentos pela API
+
+- **Ator.** Profissional autorizado usando um cliente HTTP.
+- **Precondições.** A API clínica e o catálogo estão disponíveis. A sessão tem `clinical:sync` para consultar e inclui `clinical:medications:write` para criar, editar ou arquivar.
+- **Resultado.** O medicamento pode ser criado, consultado, atualizado e arquivado com registro de autoria. Arquivos históricos podem continuar a referenciar o UUID original.
+- **Fluxo principal.** Enviar um código e nome válidos. Consultar o item pela lista ou pelo UUID. Atualizar seus dados enquanto estiver ativo e arquivar ao retirá-lo de uso. A lista exibe os ativos e a consulta individual mantém acesso ao registro arquivado.
+- **Exceções verificadas.** A API rejeita sessão inválida, dados inválidos, código duplicado ou edição de item arquivado. O arquivamento repetido mantém o resultado e a auditoria original. Falha da auditoria reverte a mutação.
+- **Evidência.** `go test -count=1 -run TestMedicationCatalog ./internal/clinical`, em `services/clinical`, exercita as rotas HTTP com persistência de teste. `node scripts/check-tests.mjs` executa a suíte completa.
+
+```mermaid
+sequenceDiagram
+    actor P as Profissional
+    participant A as API clínica
+    participant D as Persistência clínica
+
+    P->>A: Cria ou edita medicamento com sessão válida
+    A->>D: Grava medicamento e auditoria na mesma transação
+    A-->>P: Retorna o item confirmado
+    P->>A: Arquiva por UUID
+    A->>D: Atualiza active e grava autoria
+    A-->>P: Retorna 204
+    P->>A: Consulta lista e item arquivado
+    A-->>P: Exclui arquivado da lista e mantém consulta por UUID
 ```

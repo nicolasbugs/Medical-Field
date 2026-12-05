@@ -72,7 +72,11 @@ Os caminhos são propostas a validar com o primeiro fluxo. O login recebe creden
 | Serviço | Método e rota | Resultado |
 | --- | --- | --- |
 | Identidade | `POST /auth/login` | Sessão autenticada |
-| Clínico | `GET /medicamentos` | Catálogo de apoio |
+| Clínico | `GET /medicamentos` | Lista medicamentos ativos do catálogo de apoio |
+| Clínico | `POST /medicamentos` | Cria um medicamento no catálogo |
+| Clínico | `GET /medicamentos/{id}` | Consulta um medicamento por UUID |
+| Clínico | `PUT /medicamentos/{id}` | Atualiza os dados de um medicamento ativo |
+| Clínico | `DELETE /medicamentos/{id}` | Arquiva o medicamento e preserva seu UUID |
 | Clínico | `GET /prontuarios`, `GET /prontuarios/{id}`, `GET /prontuarios/{id}/atendimentos` | Consultas autorizadas no portal |
 | Clínico | `PATCH /pessoas/{id}/identificacao` | Completa a identificação pelo portal com controle de versão |
 | Clínico | `POST /sync/operations` | Resultado por operação, com confirmação, conflito ou rejeição |
@@ -139,6 +143,22 @@ A PWA usa o mesmo `POST /sync/operations` autenticado. Cada edição usa um novo
 ```
 
 `birthDate` é uma data civil no formato `YYYY-MM-DD`. `documentKind` aceita `cpf`, `rg` e `passport`. Tipo e número são informados juntos. Cadastro com dados incompletos usa `pending`. A API responde com recibo `200` e incrementa a versão em uma unidade quando aceita a edição. Uma versão divergente retorna `409 version_conflict` e documento já vinculado a outra pessoa retorna `409 document_exists`. O servidor preserva o registro confirmado e anota a autoria e o motivo da divergência. O tablet preserva a edição local e as operações que dependem dela.
+
+### Catálogo de medicamentos
+
+As rotas exigem `Authorization: Bearer <token>` com o escopo `clinical:sync`. Para `POST`, `PUT` e `DELETE`, o token precisa incluir também `clinical:medications:write`. A API responde `403` quando falta um escopo exigido. `GET /medicamentos` devolve um array com os itens ativos em ordem de código. `GET /medicamentos/{id}` devolve também um item arquivado quando consultado diretamente.
+
+`POST` e `PUT` recebem `code` e `name` obrigatórios e `presentation` opcional. O serviço remove espaços das extremidades, guarda o código em maiúsculas e exige código único inclusive entre itens arquivados. `PUT` recebe os campos completos da edição. Quando a apresentação está vazia ou ausente, ela fica `null`.
+
+```json
+{
+  "code": "CAT-DEMO-01",
+  "name": "Item sintético de demonstração",
+  "presentation": "Apresentação sintética"
+}
+```
+
+`POST` responde `201` com o item e `Location`. `PUT` responde `200` com o item atualizado. O objeto retornado inclui `id`, `code`, `name`, `presentation`, `active` e `updatedAt` em UTC. `DELETE` responde `204` nas chamadas inicial e repetida para o mesmo item. O arquivamento retira o medicamento da lista ativa e mantém o registro acessível por ID. A API responde `400 invalid_medication` para entrada inválida, `404 medication_not_found` para UUID inexistente e `409` para código duplicado (`medication_code_exists`) ou tentativa de editar medicamento arquivado (`medication_archived`). A API grava a mutação e sua autoria na mesma transação.
 
 ## Roteiro de verificação
 

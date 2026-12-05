@@ -76,7 +76,7 @@ erDiagram
 | `clinical.encounters` | `id`, `medical_record_id`, `professional_id`, `occurred_at`, `status`, `notes`, `version` | PK `id`. FK prontuário. Índice em `medical_record_id, occurred_at` para o portal. O autor é uma referência à identidade. |
 | `clinical.assessments` | `id`, `encounter_id`, `observed_at`, `recorded_by`, pressão sistólica e diastólica, frequência cardíaca e respiratória, saturação, temperatura e três componentes do Glasgow | PK e FK atendimento. Índice por atendimento e instante. Preserva aferições sucessivas e permite campos ainda não aferidos. |
 | `clinical.triage_assessments` | `id`, `encounter_id`, `protocol_code`, `classification_code`, `assessed_at`, `recorded_by` | PK e FK atendimento. Armazena o código Manchester ou START e a classificação informada pelo profissional. |
-| `clinical.medications` | `id`, `code`, `name`, `presentation`, `active`, `updated_at` | PK `id`. Código único. Desativação preserva referências antigas. |
+| `clinical.medications` | `id`, `code`, `name`, `presentation`, `active`, `updated_at` | PK `id`. A migração `003_medications.sql` cria a tabela. O código é único sem distinção entre maiúsculas e minúsculas. O arquivamento preserva o UUID e suas referências. |
 | `clinical.medication_administrations` | `id`, `encounter_id`, `medication_id`, `medication_label`, `quantity`, `unit`, `route`, `administered_at`, `recorded_by` | FKs atendimento e medicamento. Quantidade positiva. Rótulo preservado conforme o registro, inclusive após alteração do catálogo. |
 
 ### Sincronização e auditoria clínica

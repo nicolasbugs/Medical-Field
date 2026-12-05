@@ -36,9 +36,11 @@ func NewJWTVerifier(secret []byte, issuer string, audience string) (VerifyToken,
 		if err != nil || !token.Valid || !isID(claims.Subject) || !isID(claims.DeviceID) {
 			return Actor{}, ErrUnauthorized
 		}
-		if !slices.Contains(strings.Fields(claims.Scope), "clinical:sync") {
+		scopes := strings.Fields(claims.Scope)
+		if !slices.Contains(scopes, "clinical:sync") {
 			return Actor{}, ErrForbidden
 		}
-		return Actor{ProfessionalID: claims.Subject, DeviceID: claims.DeviceID}, nil
+		return Actor{ProfessionalID: claims.Subject, DeviceID: claims.DeviceID,
+			CanWriteMedications: slices.Contains(scopes, "clinical:medications:write")}, nil
 	}, nil
 }

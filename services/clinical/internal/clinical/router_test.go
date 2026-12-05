@@ -16,8 +16,8 @@ import (
 )
 
 var deviceID = "11111111-1111-4111-8111-111111111111"
-var firstActor = Actor{"22222222-2222-4222-8222-222222222222", deviceID}
-var secondActor = Actor{"33333333-3333-4333-8333-333333333333", deviceID}
+var firstActor = Actor{ProfessionalID: "22222222-2222-4222-8222-222222222222", DeviceID: deviceID}
+var secondActor = Actor{ProfessionalID: "33333333-3333-4333-8333-333333333333", DeviceID: deviceID}
 var personID = "44444444-4444-4444-8444-444444444444"
 var operationID = "55555555-5555-4555-8555-555555555555"
 
@@ -35,6 +35,13 @@ func verifyTestToken(_ context.Context, token string) (Actor, error) {
 		return firstActor, nil
 	case "second":
 		return secondActor, nil
+	case "catalog-first", "catalog-second":
+		actor := firstActor
+		if token == "catalog-second" {
+			actor = secondActor
+		}
+		actor.CanWriteMedications = true
+		return actor, nil
 	case "unscoped":
 		return Actor{}, ErrForbidden
 	default:
@@ -43,27 +50,31 @@ func verifyTestToken(_ context.Context, token string) (Actor, error) {
 }
 
 type memoryTx struct {
-	receipts  map[[2]string]StoredReceipt
-	people    map[string]PersonPayload
-	versions  map[string]int
-	conflicts map[[2]string]string
-	audit     []Actor
-	auditErr  error
+	receipts    map[[2]string]StoredReceipt
+	people      map[string]PersonPayload
+	versions    map[string]int
+	conflicts   map[[2]string]string
+	medications map[string]Medication
+	audit       []Actor
+	auditEvents []AuditEvent
+	auditErr    error
 }
 
 func newMemoryStore() *memoryTx {
 	return &memoryTx{receipts: make(map[[2]string]StoredReceipt), people: make(map[string]PersonPayload),
-		versions: make(map[string]int), conflicts: make(map[[2]string]string)}
+		versions: make(map[string]int), conflicts: make(map[[2]string]string), medications: make(map[string]Medication)}
 }
 
 func (m *memoryTx) InTransaction(_ context.Context, execute func(StoreTx) error) error {
 	tx := &memoryTx{receipts: maps.Clone(m.receipts), people: maps.Clone(m.people), versions: maps.Clone(m.versions),
-		conflicts: maps.Clone(m.conflicts), audit: append([]Actor(nil), m.audit...), auditErr: m.auditErr}
+		conflicts: maps.Clone(m.conflicts), medications: maps.Clone(m.medications), audit: append([]Actor(nil), m.audit...),
+		auditEvents: append([]AuditEvent(nil), m.auditEvents...), auditErr: m.auditErr}
 	if err := execute(tx); err != nil {
 		return err
 	}
 	m.receipts, m.people, m.audit = tx.receipts, tx.people, tx.audit
 	m.versions, m.conflicts = tx.versions, tx.conflicts
+	m.medications, m.auditEvents = tx.medications, tx.auditEvents
 	return nil
 }
 
@@ -111,11 +122,12 @@ func (m *memoryTx) InsertConflict(_ context.Context, actor Actor, operation Oper
 	return nil
 }
 
-func (m *memoryTx) InsertAudit(_ context.Context, actor Actor, _ Operation) error {
+func (m *memoryTx) InsertAudit(_ context.Context, actor Actor, event AuditEvent) error {
 	if m.auditErr != nil {
 		return m.auditErr
 	}
 	m.audit = append(m.audit, actor)
+	m.auditEvents = append(m.auditEvents, event)
 	return nil
 }
 
