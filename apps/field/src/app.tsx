@@ -1,25 +1,37 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { registerProvisionalPerson } from './features/people/register-provisional-person.ts'
 import { openFieldDatabase, readPeople, type ProvisionalPerson } from './storage/field-database.ts'
+import { syncPendingPeople } from './sync/sync-pending-people.ts'
 
 type LocalState =
   | { status: 'preparing' | 'offline-error' | 'loading' | 'error' }
   | { status: 'ready'; database: IDBDatabase; people: ProvisionalPerson[] }
 
 const savedMessage = 'Salvo no dispositivo. Aguardando sincronização.'
+const syncMessages = {
+  session: 'Informe uma credencial válida para sincronizar. Os cadastros continuam no dispositivo.',
+  retry: 'O envio foi interrompido. As alterações pendentes continuam no dispositivo.',
+  conflict: 'Há cadastros em conflito. As alterações locais continuam pendentes.',
+}
 const savedAt = new Intl.DateTimeFormat('pt-BR', {
   dateStyle: 'short',
   timeStyle: 'short',
   timeZone: 'UTC',
 })
 
-export function App({ databaseName, prepareOffline }: {
+export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operations' }: {
   databaseName: string
   prepareOffline?: () => Promise<void>
+  syncEndpoint?: string
 }) {
   const [local, setLocal] = useState<LocalState>({ status: prepareOffline ? 'preparing' : 'loading' })
   const [submission, setSubmission] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [syncing, setSyncing] = useState(false)
+  const [syncMessage, setSyncMessage] = useState('')
+  const sessionCredential = useRef('')
+  const syncInProgress = useRef(false)
+  const database = local.status === 'ready' ? local.database : undefined
 
   useEffect(() => {
     let active = true
@@ -58,6 +70,58 @@ export function App({ databaseName, prepareOffline }: {
       database?.close()
     }
   }, [databaseName, prepareOffline])
+
+  const synchronize = useCallback(async (database: IDBDatabase, credential: string) => {
+    if (syncInProgress.current) return
+    syncInProgress.current = true
+    setSyncing(true)
+    setSyncMessage('')
+    try {
+      const result = await syncPendingPeople(database, syncEndpoint, credential)
+      if (result.status === 'session') sessionCredential.current = ''
+
+      if (result.confirmed.length > 0) {
+        const confirmations = new Map(result.confirmed.map((receipt) => [receipt.resourceId, receipt.version]))
+        setLocal((previous) => {
+          if (previous.status !== 'ready' || previous.database !== database) return previous
+          const people = previous.people.map((person): ProvisionalPerson => {
+            const version = confirmations.get(person.id)
+            return version === undefined ? person : { ...person, confirmedVersion: version, syncStatus: 'synced' }
+          })
+          return { ...previous, people }
+        })
+        setSubmission((previous) => previous === 'saved' ? 'idle' : previous)
+      }
+
+      if (result.status === 'completed') {
+        setSyncMessage(result.confirmed.length > 0 ? 'Sincronização concluída.' : 'Nenhum cadastro pendente.')
+      } else {
+        setSyncMessage(syncMessages[result.status])
+      }
+    } finally {
+      syncInProgress.current = false
+      setSyncing(false)
+    }
+  }, [syncEndpoint])
+
+  useEffect(() => {
+    if (!database) return
+    function onReconnect() {
+      if (sessionCredential.current && database) void synchronize(database, sessionCredential.current)
+    }
+    window.addEventListener('online', onReconnect)
+    return () => window.removeEventListener('online', onReconnect)
+  }, [database, synchronize])
+
+  function sendPending(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!database || syncInProgress.current) return
+    const form = event.currentTarget
+    const entered = String(new FormData(form).get('credential') ?? '').trim()
+    if (entered) sessionCredential.current = entered
+    form.reset()
+    void synchronize(database, sessionCredential.current)
+  }
 
   async function savePerson(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -127,12 +191,26 @@ export function App({ databaseName, prepareOffline }: {
                       <strong>{person.fullName ?? 'Pessoa não identificada'}</strong>
                       <time dateTime={person.createdAt}>{savedAt.format(Date.parse(person.createdAt))} UTC</time>
                     </div>
-                    <span className="pending">Aguardando sincronização</span>
+                    {person.syncStatus === 'synced'
+                      ? <span className="synced">Sincronizado</span>
+                      : <span className="pending">Aguardando sincronização</span>}
                   </li>
                 ))}
               </ul>
             )
           )}
+        </section>
+
+        <section className="panel sync-panel" aria-labelledby="sync-heading">
+          <h2 id="sync-heading">Sincronização</h2>
+          <form onSubmit={sendPending} aria-labelledby="sync-heading">
+            <div className="field">
+              <label htmlFor="sync-credential">Credencial de sincronização</label>
+              <input id="sync-credential" name="credential" type="password" autoComplete="off" disabled={!database || syncing} />
+            </div>
+            <button type="submit" disabled={!database || syncing}>{syncing ? 'Sincronizando…' : 'Sincronizar'}</button>
+          </form>
+          <div className="feedback"><p role="status">{syncMessage}</p></div>
         </section>
       </main>
     </>

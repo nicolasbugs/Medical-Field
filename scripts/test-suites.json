@@ -1,3 +1,4 @@
 [
-  { "directory": "apps/field", "runner": "npm" }
+  { "directory": "apps/field", "runner": "npm" },
+  { "directory": "services/clinical", "runner": "go" }
 ]

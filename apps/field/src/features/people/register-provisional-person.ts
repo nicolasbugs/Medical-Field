@@ -1,4 +1,4 @@
-import { writePersonCreation, type ProvisionalPerson } from '../../storage/field-database.ts'
+import { writePersonCreation, type PendingPersonCreation, type ProvisionalPerson } from '../../storage/field-database.ts'
 
 export async function registerProvisionalPerson(
   database: IDBDatabase,
@@ -13,7 +13,7 @@ export async function registerProvisionalPerson(
     createdAt: new Date().toISOString(),
   }
 
-  const operation = {
+  const operation: PendingPersonCreation = {
     operationId: crypto.randomUUID(),
     resourceType: 'person',
     resourceId: person.id,

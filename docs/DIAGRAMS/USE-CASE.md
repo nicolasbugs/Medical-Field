@@ -7,6 +7,7 @@ Ao entregar um fluxo, adicione uma linha no índice e uma seção `## UC-NN · N
 | ID | Fluxo |
 | --- | --- |
 | UC-03 | [Cadastrar pessoa provisória offline](#uc-03--cadastrar-pessoa-provisória-offline) |
+| UC-04 | [Sincronizar cadastro provisório](#uc-04--sincronizar-cadastro-provisório) |
 
 ## UC-03 · Cadastrar pessoa provisória offline
 
@@ -36,5 +37,41 @@ sequenceDiagram
     else Falha de gravação
         B-->>P: Aborta a transação
         P-->>S: Informa a falha
+    end
+```
+
+## UC-04 · Sincronizar cadastro provisório
+
+- **Ator.** Socorrista no cliente de campo.
+- **Precondições.** Há cadastro pendente no IndexedDB e o profissional tem sessão válida.
+- **Fluxo principal.** A PWA envia a operação estável à API. A API confirma pessoa, recibo idempotente e auditoria na mesma transação. A PWA remove a operação e marca a pessoa sincronizada somente após receber a confirmação.
+- **Exceções verificadas.** Após perda da resposta, reenvia a mesma operação e recebe o mesmo recibo sem duplicar cadastro. Sem sessão, a pendência permanece. Conflito retorna `409` e falha de gravação da auditoria reverte a transação clínica.
+- **Evidência.** `node scripts/check-tests.mjs`; `node scripts/check-delivery.mjs`; execução integrada com PostgreSQL local e Chrome: repetição após resposta perdida manteve uma pessoa e um recibo, credencial ausente foi recusada, conflito retornou `409` e falha de auditoria reverteu a escrita.
+
+```mermaid
+sequenceDiagram
+    actor S as Socorrista
+    participant P as PWA
+    participant B as IndexedDB
+    participant A as API clínica
+    participant D as PostgreSQL
+
+    S->>P: Solicita sincronização
+    P->>B: Lê operação pendente com ID estável
+    B-->>P: Retorna operação
+    P->>A: POST /sync/operations
+    A->>D: Grava pessoa, recibo e auditoria
+    D-->>A: Confirma transação
+    A-->>P: Retorna recibo confirmado
+    P->>B: Remove operação e marca pessoa sincronizada
+    P-->>S: Mostra sincronização concluída
+    alt Resposta perdida
+        P->>A: Reenvia a mesma operação
+        A->>D: Consulta recibo idempotente
+        D-->>A: Retorna recibo existente
+        A-->>P: Confirma sem duplicar pessoa
+    else Conflito ou autenticação inválida
+        A-->>P: Retorna 409 ou 401
+        P-->>S: Mantém pendência e informa o estado
     end
 ```

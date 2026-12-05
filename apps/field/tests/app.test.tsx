@@ -101,3 +101,39 @@ it('avisa quando a preparação offline falha e mantém o formulário bloqueado'
     expect(container.querySelector('button')?.disabled).toBe(true)
   })
 })
+
+it('sincroniza pela tela e usa a sessão em memória quando a rede retorna', async () => {
+  const fetchOperation = vi.fn(async (_url: RequestInfo | URL, options?: RequestInit) => {
+    const operation = JSON.parse(String(options?.body))
+    return Response.json({
+      operationId: operation.operationId,
+      resourceId: operation.resourceId,
+      status: 'confirmed',
+      version: 1,
+    })
+  })
+  vi.stubGlobal('fetch', fetchOperation)
+  await openApp(randomUUID())
+  await submit('Primeira Pessoa Sintética')
+  await expectEventually(() => expect(container.querySelector('li')?.textContent).toContain('Primeira Pessoa Sintética'))
+
+  const syncForm = container.querySelector<HTMLFormElement>('form[aria-labelledby="sync-heading"]')
+  expect(syncForm).not.toBeNull()
+  const credential = syncForm!.querySelector<HTMLInputElement>('input[type="password"]')!
+  credential.value = 'credencial-sintetica'
+  await act(async () => syncForm!.requestSubmit())
+  await expectEventually(() => {
+    expect(container.querySelector('li')?.textContent).toContain('Sincronizado')
+    expect(fetchOperation).toHaveBeenCalledOnce()
+  })
+  expect(credential.value).toBe('')
+  expect(fetchOperation.mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer credencial-sintetica' })
+
+  await submit('Segunda Pessoa Sintética')
+  await expectEventually(() => expect(container.querySelector('li')?.textContent).toContain('Aguardando sincronização'))
+  await act(async () => window.dispatchEvent(new Event('online')))
+  await expectEventually(() => {
+    expect(container.querySelector('li')?.textContent).toContain('Sincronizado')
+    expect(fetchOperation).toHaveBeenCalledTimes(2)
+  })
+})

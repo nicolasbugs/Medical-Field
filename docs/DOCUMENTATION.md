@@ -80,7 +80,40 @@ Os caminhos são propostas a validar com o primeiro fluxo. O login recebe creden
 | Documentos | `GET /atendimentos/{id}/ficha.pdf` | Ficha do atendimento confirmado com conteúdo `application/pdf` |
 | Documentos | `POST /atendimentos/{id}/envios` | Envio da ficha confirmada ao destinatário informado |
 
-O contrato de sincronização contempla a criação offline de pessoa, prontuário e atendimento e a edição da identificação pelo tablet. Exemplos de payload e códigos de resposta entram com a implementação da primeira fatia.
+O contrato de sincronização contempla a criação offline de pessoa, prontuário e atendimento e a edição da identificação pelo tablet. A primeira fatia implementa a criação provisória de pessoa e demonstra o contrato abaixo.
+
+### Envio de cadastro provisório
+
+Para enviar a criação de uma pessoa, a PWA faz `POST /sync/operations` com o token profissional no cabeçalho `Authorization: Bearer <token>`. O corpo contém uma operação. Os exemplos abaixo usam identificadores sintéticos.
+
+```json
+{
+  "operationId": "fd4a4e17-16af-4ce3-b794-5674a84402a3",
+  "resourceType": "person",
+  "resourceId": "9a0e6abb-1f93-443f-badf-66ccc10db3bb",
+  "action": "create",
+  "payload": {
+    "id": "9a0e6abb-1f93-443f-badf-66ccc10db3bb",
+    "identificationStatus": "pending",
+    "fullName": null
+  },
+  "baseVersion": null,
+  "createdAt": "2026-12-03T15:00:00Z"
+}
+```
+
+Um envio confirmado e um reenvio da mesma operação com o mesmo conteúdo e a mesma identidade retornam `200` com o mesmo recibo.
+
+```json
+{
+  "operationId": "fd4a4e17-16af-4ce3-b794-5674a84402a3",
+  "resourceId": "9a0e6abb-1f93-443f-badf-66ccc10db3bb",
+  "status": "confirmed",
+  "version": 1
+}
+```
+
+Se a resposta se perder, a PWA mantém a operação na fila e repete o envio com o mesmo identificador. A API usa `401` para credencial ausente ou inválida, `403` para falta de autorização e `409` para reutilização incompatível do identificador ou conflito de cadastro.
 
 ## Roteiro de verificação
 
