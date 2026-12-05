@@ -88,27 +88,24 @@ sequenceDiagram
     participant C as API clínica
     participant DB as PostgreSQL clínico
 
-    S->>L: Lê outbox e último cursor
+    S->>L: Lê a outbox
     loop Operações prontas em ordem de dependência
         S->>C: Envia operação com ID e revisão base
         C->>DB: Consulta recibo ou versão do recurso
         alt Operação já confirmada com mesmo conteúdo
             C-->>S: Devolve recibo anterior
         else Revisão compatível
-            C->>DB: Grava efeito, auditoria, feed e recibo
+            C->>DB: Grava efeito, auditoria e recibo
             C-->>S: Confirma operação e revisão
-        else Estratégia autoriza mesclagem
-            C->>DB: Grava mesclagem, auditoria, feed e recibo
-            C-->>S: Confirma operação e nova revisão
-        else Revisão exige resolução explícita
-            C->>DB: Preserva versões e registra conflito
+        else Versão divergente
+            C->>DB: Mantém registro confirmado e registra conflito
             C-->>S: Indica conflito
         end
         S->>L: Aplica recibo ou preserva pendência em conflito
     end
-    S->>C: Solicita mudanças desde o cursor e atualiza catálogos
-    C-->>S: Devolve mudanças autorizadas, cursor e catálogos
-    S->>L: Aplica página e cursor na mesma transação
+    S->>C: Solicita o catálogo de medicamentos
+    C-->>S: Devolve a lista completa autorizada
+    S->>L: Atualiza o catálogo local
     Note over S,L: Sem resposta ou com sessão expirada, preservar pendências
 ```
 
@@ -121,15 +118,15 @@ sequenceDiagram
     participant D as API de documentos
     participant C as API clínica
 
-    P->>UI: Escolhe atendimento e revisão
+    P->>UI: Escolhe o atendimento
     UI->>D: Solicita o PDF
-    D->>C: Solicita revisão autorizada
-    alt Revisão encontrada e permitida
-        C-->>D: Entrega snapshot confirmado
-        D->>D: Gera PDF e registra resultado
+    D->>C: Solicita o atendimento confirmado
+    alt Atendimento encontrado e acesso permitido
+        C-->>D: Entrega o atendimento confirmado
+        D->>D: Gera PDF
         D-->>UI: Retorna application/pdf
         UI-->>P: Disponibiliza download
-    else Revisão ausente ou acesso negado
+    else Atendimento ausente ou acesso negado
         C-->>D: Retorna erro
         D-->>UI: Informa indisponibilidade
     end
@@ -146,18 +143,18 @@ sequenceDiagram
     participant SMTP as Serviço de e-mail
     actor R as Paciente ou familiar
 
-    P->>UI: Confirma endereço e revisão
-    UI->>D: Solicita envio com chave de idempotência
-    D->>C: Obtém revisão autorizada
-    C-->>D: Entrega snapshot confirmado
+    P->>UI: Confirma o endereço para envio da ficha
+    UI->>D: Solicita o envio
+    D->>C: Obtém o atendimento confirmado
+    C-->>D: Entrega o atendimento confirmado
     D->>D: Gera PDF e registra solicitação
     D->>SMTP: Envia mensagem com PDF anexado
     alt Aceite recebido
         SMTP-->>D: Confirma aceite
         SMTP-->>R: Entrega anexo no ambiente de demonstração
         D->>D: Registra aceite do envio
-    else Falha ou resposta ambígua
-        D->>D: Registra falha ou resultado desconhecido
+    else Falha no envio
+        D->>D: Registra a falha
     end
     D-->>UI: Devolve estado registrado
 ```

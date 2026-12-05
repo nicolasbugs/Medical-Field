@@ -25,7 +25,7 @@
 | RNF-02 | Auditoria HTTP | Toda API registra data e hora, IP, profissional quando identificado, método, rota, código HTTP e duração em ms. |
 | RNF-03 | Contrato HTTP | Rotas e exemplos verificáveis em Postman, Insomnia ou cliente equivalente. |
 
-O [catálogo planejado](DIAGRAMS/PLANNED-USE-CASES.md) detalha ator, precondições, fluxo principal e exceções para os sete requisitos funcionais, com [sequências Mermaid](DIAGRAMS/SEQUENCE.md).
+O [catálogo planejado](DIAGRAMS/PLANNED-USE-CASES.md) detalha ator, precondições, fluxo principal e exceções para os sete requisitos funcionais, com [sequências Mermaid](DIAGRAMS/SEQUENCE.md). O enunciado de Arquiteturas de Software 2026/B orienta o escopo e o roteiro de apresentação.
 
 ```mermaid
 flowchart LR
@@ -55,9 +55,10 @@ flowchart LR
 ## Regras de negócio propostas
 
 - Cada atendimento pertence a um prontuário, que referencia uma pessoa. IDs locais permanecem estáveis na sincronização.
-- O registro de uma medicação administrada inclui medicamento, quantidade, unidade, via, instante e profissional responsável. A ficha registra o protocolo de triagem e a classificação informada.
+- A ficha pode ser iniciada e finalizada com identificação pendente. Um profissional autorizado pode completar o cadastro pelo tablet ou pelo portal, registrando nome completo, data de nascimento e CPF, RG ou passaporte. O nome declarado pode ser registrado enquanto a identificação está pendente. A atualização preserva o vínculo da ficha e registra a autoria.
+- O registro de uma medicação administrada inclui medicamento, quantidade, unidade, via, instante e profissional responsável. A ficha registra Manchester ou START conforme o protocolo usado e recebe a classificação informada pelo profissional.
 - Um cadastro de apoio recebido do servidor mantém sua identidade. Uma mudança de catálogo preserva o histórico dos atendimentos já registrados.
-- A revisão de um registro e o identificador da operação permitem distinguir um reenvio de uma edição concorrente. Conflitos clínicos preservam versões e autoria para revisão.
+- A versão de um registro e o identificador da operação permitem distinguir um reenvio de uma edição concorrente. Em caso de conflito, o servidor conserva a versão confirmada e registra a divergência. O cliente mantém a edição pendente.
 - A ficha só pode ser exportada e enviada por profissional autorizado. A auditoria distingue solicitação, resultado e envio, sem expor a ficha nos logs HTTP.
 
 ## Modelo de dados
@@ -72,23 +73,69 @@ Os caminhos são propostas a validar com o primeiro fluxo. O login recebe creden
 | --- | --- | --- |
 | Identidade | `POST /auth/login` | Sessão autenticada |
 | Clínico | `GET /medicamentos` | Catálogo de apoio |
-| Clínico | `GET /referencias-clinicas` | Versões publicadas dos protocolos de apoio disponíveis ao cliente |
 | Clínico | `GET /prontuarios`, `GET /prontuarios/{id}`, `GET /prontuarios/{id}/atendimentos` | Consultas autorizadas no portal |
+| Clínico | `PATCH /pessoas/{id}/identificacao` | Completa a identificação pelo portal com controle de versão |
 | Clínico | `POST /sync/operations` | Resultado por operação, com confirmação, conflito ou rejeição |
-| Clínico | `GET /sync/changes?cursor=...` | Página de mudanças do servidor e próximo cursor |
 | Clínico | `POST /audit/offline-events` | Recebimento idempotente de eventos locais |
-| Documentos | `GET /atendimentos/{id}/ficha.pdf?version=...` | Ficha da revisão solicitada com conteúdo `application/pdf` |
-| Documentos | `POST /atendimentos/{id}/envios` | Solicitação de envio com destinatário, revisão da ficha e chave de idempotência |
+| Documentos | `GET /atendimentos/{id}/ficha.pdf` | Ficha do atendimento confirmado com conteúdo `application/pdf` |
+| Documentos | `POST /atendimentos/{id}/envios` | Envio da ficha confirmada ao destinatário informado |
 
-O contrato de sincronização deve contemplar a criação offline de pessoa, prontuário e atendimento. Exemplos de payload e códigos de resposta entram com a implementação da primeira fatia.
+O contrato de sincronização contempla a criação offline de pessoa, prontuário e atendimento e a edição da identificação pelo tablet. A primeira fatia implementa a criação provisória de pessoa e demonstra o contrato abaixo.
+
+### Envio de cadastro provisório
+
+Para enviar a criação de uma pessoa, a PWA faz `POST /sync/operations` com o token profissional no cabeçalho `Authorization: Bearer <token>`. O corpo contém uma operação. Os exemplos abaixo usam identificadores sintéticos.
+
+```json
+{
+  "operationId": "fd4a4e17-16af-4ce3-b794-5674a84402a3",
+  "resourceType": "person",
+  "resourceId": "9a0e6abb-1f93-443f-badf-66ccc10db3bb",
+  "action": "create",
+  "payload": {
+    "id": "9a0e6abb-1f93-443f-badf-66ccc10db3bb",
+    "identificationStatus": "pending",
+    "fullName": null
+  },
+  "baseVersion": null,
+  "createdAt": "2026-12-03T15:00:00Z"
+}
+```
+
+Um envio confirmado e um reenvio da mesma operação com o mesmo conteúdo e a mesma identidade retornam `200` com o mesmo recibo.
+
+```json
+{
+  "operationId": "fd4a4e17-16af-4ce3-b794-5674a84402a3",
+  "resourceId": "9a0e6abb-1f93-443f-badf-66ccc10db3bb",
+  "status": "confirmed",
+  "version": 1
+}
+```
+
+Se a resposta se perder, a PWA mantém a operação na fila e repete o envio com o mesmo identificador. A API usa `401` para credencial ausente ou inválida, `403` para falta de autorização e `409` para reutilização incompatível do identificador ou conflito de cadastro.
 
 ## Roteiro de verificação
 
-1. Autenticar no portal e conferir as listas. Autenticar no cliente e receber o catálogo inicial.
-2. Registrar um atendimento online, sincronizar e consultar no portal. Inserir medicamento sintético no banco conforme o roteiro da disciplina e confirmar que aparece após nova leitura do cliente.
-3. Simular offline, criar a cadeia pessoa → prontuário → atendimento e reabrir o cliente. Conferir que os registros locais continuam disponíveis e que a ocorrência ainda está ausente no portal.
-4. Voltar ao modo online, enviar o lote duas vezes e confirmar um único atendimento. Simular uma edição concorrente e verificar que o conflito preserva as versões.
-5. Baixar a ficha em PDF, enviá-la para a caixa de testes e conferir o anexo. Verificar no cliente HTTP as rotas protegidas e os logs em cada serviço.
+1. Autenticar no portal.
+2. Listar os cadastros de apoio no portal.
+3. Listar os prontuários no portal.
+4. Listar os atendimentos no portal.
+5. Autenticar na PWA com conexão.
+6. Sincronizar a PWA para receber o catálogo de apoio.
+7. Registrar um atendimento na PWA em modo online.
+8. Localizar o atendimento registrado na lista do portal.
+9. Inserir um medicamento sintético diretamente no banco central.
+10. Listar novamente os atendimentos no portal.
+11. Sincronizar a PWA e verificar que recebeu o medicamento.
+12. Alternar o simulador para offline e registrar uma ocorrência, criando pessoa, prontuário e atendimento na PWA.
+13. Listar prontuários e atendimentos no portal e verificar que a ocorrência ainda está ausente.
+14. Voltar ao modo online e sincronizar a PWA.
+15. Listar prontuários e atendimentos no portal e localizar a ocorrência sincronizada.
+16. Gerar e baixar a ficha de atendimento em PDF.
+17. Enviar o PDF por e-mail e conferir o anexo na caixa de testes.
+
+Como verificações complementares, reabrir a PWA durante o passo 12, repetir o envio do passo 14 com o mesmo identificador, reproduzir uma edição com versão antiga e conferir as rotas e os logs em cada API. Demonstrar também a atualização da identificação com dados sintéticos.
 
 Os diagramas dos fluxos exercitados serão inscritos no [catálogo de casos de uso](DIAGRAMS/USE-CASE.md).
 
