@@ -2,8 +2,10 @@ package clinical
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -60,6 +62,25 @@ func (p postgresTx) InsertPerson(ctx context.Context, operation Operation) error
 	return err
 }
 
+func (p postgresTx) UpdateIdentification(ctx context.Context, operation Operation) error {
+	payload := operation.Payload
+	tag, err := p.tx.Exec(ctx, `
+		UPDATE clinical.people SET
+			identification_status = $2, full_name = $3, birth_date = $4::text::date,
+			document_kind = $5, document_number = $6, version = version + 1, updated_at = now()
+		WHERE id = $1 AND version = $7`, operation.ResourceID, payload.IdentificationStatus,
+		payload.FullName, payload.BirthDate, payload.DocumentKind, payload.DocumentNumber, operation.BaseVersion)
+	var databaseError *pgconn.PgError
+	if errors.As(err, &databaseError) && databaseError.Code == "23505" &&
+		databaseError.ConstraintName == "people_document_kind_document_number_key" {
+		return ErrDocumentExists
+	}
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrVersionConflict
+	}
+	return err
+}
+
 func (p postgresTx) InsertAudit(ctx context.Context, actor Actor, operation Operation) error {
 	_, err := p.tx.Exec(ctx, `
 		INSERT INTO clinical.audit_events
@@ -67,5 +88,16 @@ func (p postgresTx) InsertAudit(ctx context.Context, actor Actor, operation Oper
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		actor.ProfessionalID, actor.DeviceID, operation.Action, operation.ResourceType,
 		operation.ResourceID, operation.OperationID, operation.CreatedAt)
+	return err
+}
+
+func (p postgresTx) InsertConflict(ctx context.Context, actor Actor, operation Operation, reason string) error {
+	_, err := p.tx.Exec(ctx, `
+		INSERT INTO clinical.sync_conflicts
+			(device_id, operation_id, professional_id, resource_id, base_version, reason, occurred_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (device_id, operation_id) DO NOTHING`,
+		actor.DeviceID, operation.OperationID, actor.ProfessionalID, operation.ResourceID,
+		operation.BaseVersion, reason, operation.CreatedAt)
 	return err
 }

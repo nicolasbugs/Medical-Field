@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { registerProvisionalPerson } from './features/people/register-provisional-person.ts'
+import { PersonIdentificationForm } from './features/people/person-identification-form.tsx'
 import { openFieldDatabase, readPeople, type ProvisionalPerson } from './storage/field-database.ts'
 import { syncPendingPeople } from './sync/sync-pending-people.ts'
 
@@ -29,9 +30,12 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
   const [submission, setSubmission] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [syncing, setSyncing] = useState(false)
   const [syncMessage, setSyncMessage] = useState('')
+  const [editingId, setEditingId] = useState<string>()
+  const [identificationSaved, setIdentificationSaved] = useState(false)
   const sessionCredential = useRef('')
   const syncInProgress = useRef(false)
   const database = local.status === 'ready' ? local.database : undefined
+  const editingPerson = local.status === 'ready' ? local.people.find((person) => person.id === editingId) : undefined
 
   useEffect(() => {
     let active = true
@@ -81,13 +85,9 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
       if (result.status === 'session') sessionCredential.current = ''
 
       if (result.confirmed.length > 0) {
-        const confirmations = new Map(result.confirmed.map((receipt) => [receipt.resourceId, receipt.version]))
+        const people = await readPeople(database)
         setLocal((previous) => {
           if (previous.status !== 'ready' || previous.database !== database) return previous
-          const people = previous.people.map((person): ProvisionalPerson => {
-            const version = confirmations.get(person.id)
-            return version === undefined ? person : { ...person, confirmedVersion: version, syncStatus: 'synced' }
-          })
           return { ...previous, people }
         })
         setSubmission((previous) => previous === 'saved' ? 'idle' : previous)
@@ -98,6 +98,8 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
       } else {
         setSyncMessage(syncMessages[result.status])
       }
+    } catch {
+      setSyncMessage('Não foi possível atualizar a lista local. Reabra o aplicativo para tentar novamente.')
     } finally {
       syncInProgress.current = false
       setSyncing(false)
@@ -121,6 +123,14 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
     if (entered) sessionCredential.current = entered
     form.reset()
     void synchronize(database, sessionCredential.current)
+  }
+
+  function onIdentificationSaved(updated: ProvisionalPerson) {
+    setLocal((previous) => previous.status === 'ready'
+      ? { ...previous, people: previous.people.map((person) => person.id === updated.id ? updated : person) }
+      : previous)
+    setEditingId(undefined)
+    setIdentificationSaved(true)
   }
 
   async function savePerson(event: FormEvent<HTMLFormElement>) {
@@ -190,16 +200,31 @@ export function App({ databaseName, prepareOffline, syncEndpoint = '/sync/operat
                     <div>
                       <strong>{person.fullName ?? 'Pessoa não identificada'}</strong>
                       <time dateTime={person.createdAt}>{savedAt.format(Date.parse(person.createdAt))} UTC</time>
+                      <p className="muted identification-state">
+                        {person.identificationStatus === 'identified' ? 'Identificação completa' : 'Identificação pendente'}
+                      </p>
                     </div>
                     {person.syncStatus === 'synced'
                       ? <span className="synced">Sincronizado</span>
                       : <span className="pending">Aguardando sincronização</span>}
+                    <button type="button" className="secondary-button edit-identification" onClick={() => {
+                      setEditingId(person.id)
+                      setIdentificationSaved(false)
+                    }}>
+                      Editar identificação
+                    </button>
                   </li>
                 ))}
               </ul>
             )
           )}
+          {identificationSaved && <p role="status" className="confirmation">Identificação salva no dispositivo.</p>}
         </section>
+
+        {database && editingPerson && (
+          <PersonIdentificationForm key={editingPerson.id} database={database} person={editingPerson}
+            onSaved={onIdentificationSaved} onClose={() => setEditingId(undefined)} />
+        )}
 
         <section className="panel sync-panel" aria-labelledby="sync-heading">
           <h2 id="sync-heading">Sincronização</h2>

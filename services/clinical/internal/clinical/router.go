@@ -77,6 +77,10 @@ func writeOperationError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "operation_reused"
 	case errors.Is(err, ErrPersonExists):
 		status, code = http.StatusConflict, "person_exists"
+	case errors.Is(err, ErrVersionConflict):
+		status, code = http.StatusConflict, "version_conflict"
+	case errors.Is(err, ErrDocumentExists):
+		status, code = http.StatusConflict, "document_exists"
 	}
 	c.Header("Cache-Control", "no-store")
 	c.AbortWithStatusJSON(status, gin.H{"code": code})

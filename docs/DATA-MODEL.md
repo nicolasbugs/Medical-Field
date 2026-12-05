@@ -99,7 +99,7 @@ flowchart LR
 | Tabela | Campos principais | Chaves e regras |
 | --- | --- | --- |
 | `clinical.sync_receipts` | `device_id`, `operation_id`, `professional_id`, `request_hash`, `outcome`, `resource_id`, `resulting_version`, `result`, `processed_at` | PK `device_id, operation_id`. Mesmo ID e conteúdo retornam o resultado registrado após verificar o escopo autenticado. |
-| `clinical.sync_conflicts` | `id`, `device_id`, `operation_id`, `entity_type`, `entity_id`, `base_version`, `current_version`, autor e instante | PK `id`. Único por dispositivo e operação. Conteúdo clínico com as mesmas restrições de acesso do prontuário. |
+| `clinical.sync_conflicts` | `device_id`, `operation_id`, `professional_id`, `resource_id`, `base_version`, `reason`, `occurred_at`, `received_at` | PK `device_id, operation_id`. A migração `002_identification_conflicts.sql` registra metadados de versão divergente ou de documento duplicado. |
 | `clinical.audit_events` | `id`, `actor_id`, `device_id`, `client_event_id`, `action`, `resource_type`, `resource_id`, `operation_id`, `occurred_at`, `received_at` | PK `id`. Eventos offline idempotentes por dispositivo e ID local. Preserva ação, autoria e tempos do cliente e servidor. |
 
 ### Documentos e logs HTTP
@@ -157,10 +157,12 @@ As referências no IndexedDB são verificadas pelo repositório local.
 
 O repositório valida referências entre stores e controla a versão do schema. A transação de alteração cobre o registro, a outbox e os eventos locais associados. A atualização do cliente preserva as pendências de versões anteriores do banco.
 
+A versão 2 do IndexedDB adiciona o índice `resourceId` à `outbox` e preserva as pessoas e as operações da versão 1. A edição pendente pode referenciar `previousOperationId`. Ao gravar um recibo, a PWA usa a versão confirmada para preencher a base da próxima edição, na mesma transação que retira a operação anterior da fila.
+
 ## Contrato entre os bancos
 
 1. **Escrita local.** Gerar os UUIDs no dispositivo. Após a confirmação da transação local, a interface informa o salvamento e indica o envio pendente.
-2. **Envio ordenado.** Criar pessoa, prontuário e atendimento na ordem das dependências. Uma segunda edição offline do mesmo registro referencia a operação anterior. O servidor usa sua revisão resultante como base após confirmar a operação anterior.
+2. **Envio ordenado.** Criar pessoa, prontuário e atendimento na ordem das dependências. Uma edição offline que ainda depende da operação anterior referencia o identificador dela. Após o recibo, o cliente grava a revisão resultante como base e libera o próximo envio.
 3. **Idempotência.** O servidor vincula a operação ao dispositivo e ao profissional autorizados. Em uma transação, grava o efeito, o evento de auditoria e o recibo. Um reenvio com a mesma chave e mesmo conteúdo devolve o resultado anterior. Reusar a chave com conteúdo diferente é erro.
 4. **Conflito.** Uma edição com versão divergente mantém o registro confirmado no servidor. A API registra a divergência e a autoria. A PWA mantém a alteração pendente e as operações que dependem dela.
 5. **Recebimento.** A PWA substitui o catálogo local pela lista completa autorizada de medicamentos. Assim, o item inserido diretamente no banco aparece após a próxima sincronização.

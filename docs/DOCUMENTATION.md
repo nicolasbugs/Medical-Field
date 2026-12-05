@@ -80,7 +80,7 @@ Os caminhos são propostas a validar com o primeiro fluxo. O login recebe creden
 | Documentos | `GET /atendimentos/{id}/ficha.pdf` | Ficha do atendimento confirmado com conteúdo `application/pdf` |
 | Documentos | `POST /atendimentos/{id}/envios` | Envio da ficha confirmada ao destinatário informado |
 
-O contrato de sincronização contempla a criação offline de pessoa, prontuário e atendimento e a edição da identificação pelo tablet. A primeira fatia implementa a criação provisória de pessoa e demonstra o contrato abaixo.
+O contrato de sincronização contempla a criação offline de pessoa, prontuário e atendimento e a edição da identificação pelo tablet. A API clínica já aceita a criação provisória de pessoa e a edição da identificação da PWA.
 
 ### Envio de cadastro provisório
 
@@ -114,6 +114,31 @@ Um envio confirmado e um reenvio da mesma operação com o mesmo conteúdo e a m
 ```
 
 Se a resposta se perder, a PWA mantém a operação na fila e repete o envio com o mesmo identificador. A API usa `401` para credencial ausente ou inválida, `403` para falta de autorização e `409` para reutilização incompatível do identificador ou conflito de cadastro.
+
+### Envio de edição da identificação
+
+A PWA usa o mesmo `POST /sync/operations` autenticado. Cada edição usa um novo `operationId`, mantém o UUID em `resourceId` e `payload.id` e envia `baseVersion` com a última versão confirmada para a pessoa. Uma edição criada antes do recibo de sua predecessora aguarda a confirmação e só então recebe a versão de base na própria fila.
+
+```json
+{
+  "operationId": "2490f2d2-66ba-48a7-ae44-3ca472eed953",
+  "resourceType": "person",
+  "resourceId": "9a0e6abb-1f93-443f-badf-66ccc10db3bb",
+  "action": "update-identification",
+  "payload": {
+    "id": "9a0e6abb-1f93-443f-badf-66ccc10db3bb",
+    "identificationStatus": "identified",
+    "fullName": "Pessoa Sintética",
+    "birthDate": "2000-02-29",
+    "documentKind": "rg",
+    "documentNumber": "RGSINTETICO01"
+  },
+  "baseVersion": 1,
+  "createdAt": "2026-12-03T15:05:00Z"
+}
+```
+
+`birthDate` é uma data civil no formato `YYYY-MM-DD`. `documentKind` aceita `cpf`, `rg` e `passport`. Tipo e número são informados juntos. Cadastro com dados incompletos usa `pending`. A API responde com recibo `200` e incrementa a versão em uma unidade quando aceita a edição. Uma versão divergente retorna `409 version_conflict` e documento já vinculado a outra pessoa retorna `409 document_exists`. O servidor preserva o registro confirmado e anota a autoria e o motivo da divergência. O tablet preserva a edição local e as operações que dependem dela.
 
 ## Roteiro de verificação
 
