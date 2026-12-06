@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import './styles.css'
 
 type Encounter = {
@@ -9,27 +9,33 @@ type Encounter = {
 }
 
 type Delivery = { id: string; status: string }
-type PendingDeliveryIntent = { idempotencyKey: string; encounterId: string; recipient: string }
-type PortalProps = { apiUrl?: string; accessToken?: string }
-const deliveryIntentStorageKey = 'documents-pending-delivery-intent'
+type PendingDeliveryIntent = { idempotencyKey: string; encounterId: string; recipient: string; professionalId: string }
+type PortalProps = { apiUrl?: string; accessToken?: string; sessionProfessionalId?: string; identityEndpoint?: string }
+const deliveryIntentStoragePrefix = 'documents-pending-delivery-intent:'
 
-function readPendingDeliveryIntent(): PendingDeliveryIntent | null {
+function readPendingDeliveryIntent(professionalId: string): PendingDeliveryIntent | null {
   try {
-    const stored = sessionStorage.getItem(deliveryIntentStorageKey)
+    const stored = sessionStorage.getItem(`${deliveryIntentStoragePrefix}${professionalId}`)
     if (!stored) return null
     const intent = JSON.parse(stored) as Partial<PendingDeliveryIntent>
-    if (!intent.idempotencyKey || !intent.encounterId || !intent.recipient) throw new Error('invalid intent')
+    if (!intent.idempotencyKey || !intent.encounterId || !intent.recipient || intent.professionalId !== professionalId) {
+      throw new Error('invalid intent')
+    }
     return intent as PendingDeliveryIntent
   } catch {
-    sessionStorage.removeItem(deliveryIntentStorageKey)
+    sessionStorage.removeItem(`${deliveryIntentStoragePrefix}${professionalId}`)
     return null
   }
 }
 
-export function Portal({ apiUrl = import.meta.env.VITE_DOCUMENTS_API_URL ?? 'http://localhost:8082', accessToken = '' }: PortalProps) {
-  const [pendingIntent] = useState(readPendingDeliveryIntent)
+export function Portal({ apiUrl = import.meta.env.VITE_DOCUMENTS_API_URL ?? 'http://localhost:8082', accessToken = '',
+  sessionProfessionalId = '',
+  identityEndpoint = '/api/identity/auth/login' }: PortalProps) {
+  const [pendingIntent, setPendingIntent] = useState<PendingDeliveryIntent | null>(null)
   const [token, setToken] = useState(accessToken)
-  const [tokenDraft, setTokenDraft] = useState(accessToken)
+  const [sessionName, setSessionName] = useState(accessToken ? 'Profissional autenticado' : '')
+  const [professionalId, setProfessionalId] = useState(sessionProfessionalId)
+  const [authMessage, setAuthMessage] = useState('')
   const [encounters, setEncounters] = useState<Encounter[]>([])
   const [selectedId, setSelectedId] = useState(pendingIntent?.encounterId ?? '')
   const [recipient, setRecipient] = useState(pendingIntent?.recipient ?? '')
@@ -38,12 +44,23 @@ export function Portal({ apiUrl = import.meta.env.VITE_DOCUMENTS_API_URL ?? 'htt
   const [intentLocked, setIntentLocked] = useState(Boolean(pendingIntent))
   const [message, setMessage] = useState(pendingIntent ? 'Envio pendente. Os dados da mesma intenção foram restaurados.' : '')
   const [busy, setBusy] = useState(false)
+  const sessionGeneration = useRef(0)
+  const sessionRequests = useRef<AbortController | null>(null)
+
+  useEffect(() => () => sessionRequests.current?.abort(), [])
 
   const request = useCallback(async (path: string, options: RequestInit = {}) => {
+    const controller = sessionRequests.current ?? new AbortController()
+    sessionRequests.current = controller
     const response = await fetch(`${apiUrl.replace(/\/$/, '')}${path}`, {
       ...options,
       headers: { Authorization: `Bearer ${token}`, ...options.headers },
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: controller.signal,
     })
+    controller.signal.throwIfAborted()
     if (!response.ok) throw new Error(response.status === 403 ? 'Sua sessão não tem permissão para essa ação.' : `A API respondeu ${response.status}.`)
     return response
   }, [apiUrl, token])
@@ -51,6 +68,7 @@ export function Portal({ apiUrl = import.meta.env.VITE_DOCUMENTS_API_URL ?? 'htt
   useEffect(() => {
     if (!token.trim()) {
       setEncounters([])
+      setBusy(false)
       if (!pendingIntent) setSelectedId('')
       return
     }
@@ -72,11 +90,13 @@ export function Portal({ apiUrl = import.meta.env.VITE_DOCUMENTS_API_URL ?? 'htt
 
   async function downloadPdf() {
     if (!selectedId) return
+    const generation = sessionGeneration.current
     setBusy(true)
     setMessage('Gerando ficha…')
     try {
       const response = await request(`/atendimentos/${encodeURIComponent(selectedId)}/ficha.pdf`)
       const pdf = await response.blob()
+      if (generation !== sessionGeneration.current) return
       const href = URL.createObjectURL(pdf)
       const link = document.createElement('a')
       link.href = href
@@ -85,27 +105,88 @@ export function Portal({ apiUrl = import.meta.env.VITE_DOCUMENTS_API_URL ?? 'htt
       URL.revokeObjectURL(href)
       setMessage('Ficha baixada.')
     } catch (error) {
-      setMessage((error as Error).message)
+      if (generation === sessionGeneration.current) setMessage((error as Error).message)
+    } finally {
+      if (generation === sessionGeneration.current) setBusy(false)
+    }
+  }
+
+  async function loginProfessional(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const values = new FormData(form)
+    setBusy(true)
+    setAuthMessage('')
+    try {
+      const response = await fetch(identityEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        body: JSON.stringify({
+          kind: values.get('kind'), issuer: values.get('issuer'),
+          number: values.get('number'), password: values.get('password'),
+        }),
+      })
+      if (response.status === 401) {
+        setAuthMessage('Registro profissional ou senha inválidos.')
+        return
+      }
+      if (!response.ok) {
+        setAuthMessage('Não foi possível autenticar. Tente novamente.')
+        return
+      }
+      const result: unknown = await response.json()
+      if (typeof result !== 'object' || result === null || !('accessToken' in result) ||
+          typeof result.accessToken !== 'string' || !('displayName' in result) || typeof result.displayName !== 'string' ||
+          !('professionalId' in result) || typeof result.professionalId !== 'string') {
+        setAuthMessage('O serviço de identidade retornou uma sessão inválida.')
+        return
+      }
+      sessionGeneration.current += 1
+      setSessionName(result.displayName)
+      const userIntent = readPendingDeliveryIntent(result.professionalId)
+      setProfessionalId(result.professionalId)
+      setPendingIntent(userIntent)
+      setSelectedId(userIntent?.encounterId ?? '')
+      setRecipient(userIntent?.recipient ?? '')
+      setConfirmed(Boolean(userIntent))
+      setSendIdempotencyKey(userIntent?.idempotencyKey ?? '')
+      setIntentLocked(Boolean(userIntent))
+      setMessage(userIntent ? 'Envio pendente. Os dados da mesma intenção foram restaurados.' : '')
+      setToken(result.accessToken)
+      form.reset()
+    } catch {
+      setAuthMessage('Não foi possível autenticar. Confira a conexão e tente novamente.')
     } finally {
       setBusy(false)
     }
   }
 
-  function applySession(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setToken(tokenDraft.trim())
+  function logout() {
+    sessionGeneration.current += 1
+    sessionRequests.current?.abort()
+    sessionRequests.current = null
+    setToken('')
+    setSessionName('')
+    setProfessionalId('')
+    setEncounters([])
+    setSelectedId('')
+    setBusy(false)
   }
 
   async function sendPdf(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!selectedId || !confirmed) return
+    if (!selectedId || !confirmed || !professionalId) return
+    const generation = sessionGeneration.current
     setBusy(true)
     setMessage('Enviando ao capturador de e-mail…')
     const idempotencyKey = sendIdempotencyKey || crypto.randomUUID()
     if (!sendIdempotencyKey) {
       setSendIdempotencyKey(idempotencyKey)
-      sessionStorage.setItem(deliveryIntentStorageKey, JSON.stringify({
-        idempotencyKey, encounterId: selectedId, recipient,
+      sessionStorage.setItem(`${deliveryIntentStoragePrefix}${professionalId}`, JSON.stringify({
+        idempotencyKey, encounterId: selectedId, recipient, professionalId,
       }))
     }
     setIntentLocked(true)
@@ -116,11 +197,13 @@ export function Portal({ apiUrl = import.meta.env.VITE_DOCUMENTS_API_URL ?? 'htt
         body: JSON.stringify({ recipient, confirmRecipient: confirmed }),
       })
       const delivery = await response.json() as Delivery
+      if (generation !== sessionGeneration.current) return
       if (delivery.status === 'accepted') {
         setMessage('E-mail aceito pelo servidor de testes.')
         setSendIdempotencyKey('')
         setIntentLocked(false)
-        sessionStorage.removeItem(deliveryIntentStorageKey)
+        sessionStorage.removeItem(`${deliveryIntentStoragePrefix}${professionalId}`)
+        setPendingIntent(null)
         setRecipient('')
         setConfirmed(false)
       } else if (delivery.status === 'pending' || delivery.status === 'unknown') {
@@ -129,13 +212,16 @@ export function Portal({ apiUrl = import.meta.env.VITE_DOCUMENTS_API_URL ?? 'htt
         setMessage(`Resultado do envio: ${delivery.status}.`)
         setSendIdempotencyKey('')
         setIntentLocked(false)
-        sessionStorage.removeItem(deliveryIntentStorageKey)
+        sessionStorage.removeItem(`${deliveryIntentStoragePrefix}${professionalId}`)
+        setPendingIntent(null)
       }
     } catch (error) {
-      setMessage((error as Error).message)
-      setIntentLocked(true)
+      if (generation === sessionGeneration.current) {
+        setMessage((error as Error).message)
+        setIntentLocked(true)
+      }
     } finally {
-      setBusy(false)
+      if (generation === sessionGeneration.current) setBusy(false)
     }
   }
 
@@ -149,14 +235,36 @@ export function Portal({ apiUrl = import.meta.env.VITE_DOCUMENTS_API_URL ?? 'htt
       </header>
       <section className="session-panel" aria-labelledby="session-title">
         <h2 id="session-title">Sessão profissional</h2>
-        <form onSubmit={applySession}>
-          <label htmlFor="session-token">Token fornecido pelo serviço de identidade</label>
-          <input id="session-token" type="password" autoComplete="off" value={tokenDraft}
-            onChange={(event) => setTokenDraft(event.target.value)} placeholder="Cole o token da sessão" />
-          <button type="submit" className="secondary-button session-submit">Consultar com esta sessão</button>
-        </form>
-        <p>O token fica somente nesta página e é enviado à API clínica e de documentos.</p>
+        {token ? (
+          <div>
+            <p role="status">Sessão de {sessionName} ativa.</p>
+            <button type="button" className="secondary-button" onClick={logout}>Encerrar sessão</button>
+          </div>
+        ) : (
+          <form onSubmit={loginProfessional} aria-labelledby="login-heading">
+            <h3 id="login-heading">Entrar</h3>
+            <label htmlFor="login-kind">Registro profissional</label>
+            <select id="login-kind" name="kind" defaultValue="crm" disabled={busy}>
+              <option value="crm">CRM</option>
+              <option value="coren">COREN</option>
+              <option value="rescuer">Identificação de socorrista</option>
+            </select>
+            <label htmlFor="login-issuer">Emissor</label>
+            <input id="login-issuer" name="issuer" autoComplete="organization" required disabled={busy} />
+            <label htmlFor="login-number">Número do registro</label>
+            <input id="login-number" name="number" autoComplete="username" required disabled={busy} />
+            <label htmlFor="login-password">Senha</label>
+            <input id="login-password" name="password" type="password" autoComplete="current-password"
+              minLength={12} required disabled={busy} />
+            <button type="submit" className="secondary-button session-submit" disabled={busy}>
+              {busy ? 'Autenticando…' : 'Entrar'}
+            </button>
+            <p role="alert">{authMessage}</p>
+          </form>
+        )}
+        <p>O token da sessão fica somente nesta página.</p>
       </section>
+      {token ? <>
       <section className="records-panel" aria-labelledby="records-title">
         <div className="section-heading"><div><p className="eyebrow">Consulta clínica</p><h2 id="records-title">Atendimentos confirmados</h2></div>
           <span className="count-pill">{encounters.length} registros</span></div>
@@ -186,6 +294,7 @@ export function Portal({ apiUrl = import.meta.env.VITE_DOCUMENTS_API_URL ?? 'htt
         </form>
         <p className="capture-note"><span aria-hidden="true">ⓘ</span> O endereço recebe a mensagem apenas no capturador SMTP local de testes.</p>
       </section>
+      </> : <p role="status">Entre para consultar atendimentos e fichas.</p>}
       <p className="feedback" role={message.includes('não tem permissão') || message.includes('responde') ? 'alert' : 'status'} aria-live="polite">{message}</p>
     </main>
   )

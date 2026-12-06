@@ -25,9 +25,9 @@ flowchart TB
         Central["PostgreSQL · na VM"]
     end
     Client -->|grava e consulta localmente| Local
-    Client -->|login e renovação de sessão| Identity
+    Client -->|login profissional| Identity
     Client -->|envia e recebe alterações| Clinical
-    Portal -->|login| Identity
+    Portal -->|login profissional| Identity
     Portal -->|consultas autorizadas| Clinical
     Portal -->|PDF e e-mail| Documents
     Documents -->|consulta ficha por API| Clinical

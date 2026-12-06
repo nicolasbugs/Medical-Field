@@ -1,4 +1,5 @@
 import { writePersonIdentification, type PersonIdentification } from '../../storage/field-database.ts'
+import type { FieldProfile } from '../../storage/field-profile.ts'
 
 export class InvalidIdentificationError extends Error {}
 
@@ -6,6 +7,7 @@ export async function editPersonIdentification(
   database: IDBDatabase,
   personId: string,
   input: { fullName: string; birthDate?: string; documentKind?: string; documentNumber?: string },
+  profile: FieldProfile,
 ) {
   const fullName = input.fullName.trim() || null
   const birthDate = input.birthDate?.trim() || null
@@ -34,5 +36,7 @@ export async function editPersonIdentification(
     fullName, birthDate, documentKind, documentNumber,
     identificationStatus: fullName && birthDate && documentNumber ? 'identified' : 'pending',
   }
-  return writePersonIdentification(database, personId, identification, crypto.randomUUID(), new Date().toISOString())
+  return writePersonIdentification(
+    database, personId, identification, crypto.randomUUID(), new Date().toISOString(), profile,
+  )
 }
