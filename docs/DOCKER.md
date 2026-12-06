@@ -61,13 +61,19 @@ Get-ChildItem services/clinical/migrations/*.sql | Sort-Object Name | ForEach-Ob
 }
 Get-Content -Raw -Encoding utf8 services/documents/migrations/001_documents.sql | docker exec -i -e PGPASSWORD=medical_field_demo_only medical-field-postgres-demo psql -h 127.0.0.1 -v ON_ERROR_STOP=1 -U medical_field_demo -d medical_field_demo
 if ($LASTEXITCODE -ne 0) { throw 'Falha na migração de documentos.' }
+
+Push-Location services/identity
+npm ci
+$env:IDENTITY_DATABASE_URL = 'postgresql://medical_field_demo:medical_field_demo_only@127.0.0.1:15432/medical_field_demo'
+npm run migrate
+Pop-Location
 ```
 
 Os serviços locais podem acessar o banco em `127.0.0.1:15432` com o banco e usuário de demonstração acima. Ao encerrar a demonstração, remova o container descartável com `docker rm -f medical-field-postgres-demo`.
 
 ## Reproduzir a integração do UC-11
 
-Este roteiro usa exclusivamente dados e credenciais sintéticos locais. Ele pressupõe PostgreSQL iniciado na seção anterior e Mailpit iniciado em [Capturador SMTP de desenvolvimento](#capturador-smtp-de-desenvolvimento), além de Go 1.25, Node.js 24 e Python 3.12–3.14. Abra três terminais PowerShell 7 na raiz para as APIs e o portal e um quarto para o token e as chamadas. Use o mesmo segredo sintético e issuer nos dois serviços. As audiências são distintas, e o token de demonstração abaixo inclui ambas.
+Este roteiro usa exclusivamente dados e credenciais sintéticos locais. Ele pressupõe PostgreSQL iniciado na seção anterior e Mailpit iniciado em [Capturador SMTP de desenvolvimento](#capturador-smtp-de-desenvolvimento), além de Go 1.25, Node.js 24 e Python 3.12–3.14. Abra quatro terminais PowerShell 7 na raiz para as APIs clínica, documentos, identidade e portal, e um quinto para chamadas HTTP. Use o mesmo segredo sintético e issuer nos três serviços; as audiências são `clinical-api` e `documents-api`.
 
 No primeiro terminal, inicie a API clínica:
 
@@ -99,7 +105,28 @@ $env:DOCUMENTS_SMTP_PORT = '1025'
 uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8082
 ```
 
-No terceiro terminal, instale e inicie o portal:
+No terceiro terminal, configure o serviço de identidade e crie uma conta descartável para a demonstração:
+
+```powershell
+Push-Location services/identity
+npm ci
+$env:IDENTITY_ADDR = '127.0.0.1:8083'
+$env:IDENTITY_DATABASE_URL = 'postgresql://medical_field_demo:medical_field_demo_only@127.0.0.1:15432/medical_field_demo'
+$env:IDENTITY_JWT_SECRET = 'medical-field-local-demo-secret-32-bytes-minimum'
+$env:IDENTITY_JWT_ISSUER = 'medical-field-demo-local'
+$env:IDENTITY_JWT_AUDIENCES = 'clinical-api,documents-api'
+$env:IDENTITY_SEED_DISPLAY_NAME = 'Profissional Sintético'
+$env:IDENTITY_SEED_KIND = 'rescuer'
+$env:IDENTITY_SEED_ISSUER = 'Univates'
+$env:IDENTITY_SEED_NUMBER = 'DEMO-001'
+$env:IDENTITY_SEED_PASSWORD = 'senha-sintetica-local'
+$env:IDENTITY_SEED_ROLES = 'field,portal'
+npm run seed:demo
+Remove-Item Env:IDENTITY_SEED_DISPLAY_NAME, Env:IDENTITY_SEED_KIND, Env:IDENTITY_SEED_ISSUER, Env:IDENTITY_SEED_NUMBER, Env:IDENTITY_SEED_PASSWORD, Env:IDENTITY_SEED_ROLES
+npm start
+```
+
+No quarto terminal, instale e inicie o portal:
 
 ```powershell
 Push-Location apps/portal
@@ -108,31 +135,13 @@ $env:VITE_DOCUMENTS_API_URL = 'http://127.0.0.1:8082'
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Em outro terminal PowerShell 7 na raiz, gere um token temporário compatível com as duas APIs. O valor fica em memória e não deve ser copiado para logs ou arquivos:
+No quinto terminal, obtenha o token pelo endpoint de login. O valor fica em memória e não deve ser copiado para logs ou arquivos:
 
 ```powershell
-$secret = 'medical-field-local-demo-secret-32-bytes-minimum'
-$issuer = 'medical-field-demo-local'
-$audiences = @('clinical-api', 'documents-api')
-$professionalId = [guid]::NewGuid().ToString()
 $deviceId = [guid]::NewGuid().ToString()
-function ConvertTo-Base64Url([byte[]]$Bytes) {
-  [Convert]::ToBase64String($Bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-}
-$header = ConvertTo-Base64Url ([Text.Encoding]::UTF8.GetBytes('{"alg":"HS256","typ":"JWT"}'))
-$claims = @{
-  sub = $professionalId
-  device_id = $deviceId
-  scope = 'clinical:sync clinical:medications:write clinical:read documents:read documents:send'
-  iss = $issuer
-  aud = $audiences
-  exp = [DateTimeOffset]::UtcNow.AddHours(2).ToUnixTimeSeconds()
-} | ConvertTo-Json -Compress
-$payload = ConvertTo-Base64Url ([Text.Encoding]::UTF8.GetBytes($claims))
-$unsigned = "$header.$payload"
-$hmac = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
-$signature = ConvertTo-Base64Url ($hmac.ComputeHash([Text.Encoding]::ASCII.GetBytes($unsigned)))
-$token = "$unsigned.$signature"
+$login = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8083/auth/login' -ContentType 'application/json' `
+  -Body (@{ kind = 'rescuer'; issuer = 'Univates'; number = 'DEMO-001'; password = 'senha-sintetica-local'; deviceId = $deviceId } | ConvertTo-Json -Compress)
+$token = $login.accessToken
 $clinicalApi = 'http://127.0.0.1:8081'
 $documentsApi = 'http://127.0.0.1:8082'
 $headers = @{ Authorization = "Bearer $token" }
@@ -176,7 +185,7 @@ Send-DemoOperation 'medication-administration' $administrationId @{
 }
 ```
 
-Baixe o PDF pela API e abra `http://127.0.0.1:5173/` no navegador. A navegação é manual: use `Set-Clipboard $token`, cole no formulário, consulte o atendimento, baixe a ficha e envie para `portal@example.com` após confirmar o endereço. Limpe a área de transferência com `Set-Clipboard ''`. No painel Network do navegador, anote o `Idempotency-Key` e o ID/estado da resposta `POST /envios`; o estado deve ser `accepted`. O token permanece somente na página. Em seguida, repita pela API com a mesma chave e o mesmo corpo; o roteiro verifica que o replay mantém ID/estado, não aumenta a contagem de mensagens e persiste `accepted` no PostgreSQL:
+Baixe o PDF pela API e abra `http://127.0.0.1:5173/` no navegador. Entre usando tipo `resgatista`, emissor `Univates`, registro `DEMO-001` e a senha sintética; não é necessário copiar o token. Consulte o atendimento, baixe a ficha e envie para `portal@example.com` após confirmar o endereço. No painel Network do navegador, anote o `Idempotency-Key` e o ID/estado da resposta `POST /envios`; o estado deve ser `accepted`. O token permanece somente na memória da página. Em seguida, repita pela API com a mesma chave e o mesmo corpo; o roteiro verifica que o replay mantém ID/estado, não aumenta a contagem de mensagens e persiste `accepted` no PostgreSQL:
 
 ```powershell
 $pdfResponse = Invoke-WebRequest -Uri "$documentsApi/atendimentos/$encounterId/ficha.pdf" -Headers $headers -OutFile "$env:TEMP\ficha-$encounterId.pdf" -PassThru

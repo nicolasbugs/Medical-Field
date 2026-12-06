@@ -6,6 +6,7 @@ Ao entregar um fluxo, adicione uma linha no índice e uma seção `## UC-NN · N
 
 | ID | Fluxo |
 | --- | --- |
+| UC-01 | [Autenticar profissional](#uc-01--autenticar-profissional) |
 | UC-03 | [Cadastrar pessoa provisória offline](#uc-03--cadastrar-pessoa-provisória-offline) |
 | UC-04 | [Sincronizar cadastro provisório](#uc-04--sincronizar-cadastro-provisório) |
 | UC-08 | [Editar identificação offline](#uc-08--editar-identificação-offline) |
@@ -13,10 +14,42 @@ Ao entregar um fluxo, adicione uma linha no índice e uma seção `## UC-NN · N
 | UC-10 | [Registrar prontuário e atendimento offline](#uc-10--registrar-prontuário-e-atendimento-offline) |
 | UC-11 | [Gerar e enviar ficha em PDF de teste](#uc-11--gerar-e-enviar-ficha-em-pdf-de-teste) |
 
+## UC-01 · Autenticar profissional
+
+- **Ator.** Socorrista na PWA ou profissional no portal.
+- **Precondições.** Conexão com o serviço de identidade e registro profissional ativo provisionado. A PWA já tem um ID UUID estável do dispositivo.
+- **Fluxo principal.** O profissional informa tipo, emissor, número de registro e senha. A identidade localiza o registro normalizado, verifica o hash scrypt e a situação da conta e emite um JWT assinado com audiência das APIs e escopos do papel. O portal e a PWA mantêm o token só em memória. A PWA associa o ID estável do dispositivo ao JWT de sincronização.
+- **Exceções verificadas.** Credencial incorreta ou conta inativa responde `401` com o mesmo código. Entrada inválida responde `400`. Conta sem papel permitido responde `403`. A auditoria registra apenas metadados da rota. A PWA recupera o perfil ativo ao reabrir sem rede. Encerrar a sessão bloqueia o trabalho e preserva a fila para o profissional responsável. Outra aba rejeita gravações, novos envios e recibos da ativação encerrada e oculta seus dados ao recuperar o foco. Se a exclusão da ativação falhar, a interface oferece nova tentativa e mantém o bloqueio após reabrir. Pendências antigas sem autoria permanecem bloqueadas. Cadastros e fichas antigas já confirmadas ficam disponíveis em modo somente leitura.
+- **Evidência.** Testes da API cobrem emissão e verificação do JWT, escopos de campo e portal, conta inativa, senha incorreta, ID do dispositivo e ausência de parâmetros de consulta nos logs. Os testes de interface e armazenamento verificam reabertura offline, isolamento entre profissionais, atualização do IndexedDB v3 com consulta de ficha, preservação da fila antiga, reenvio bloqueado quando outra aba encerra a sessão durante o recebimento, tentativa de gravação por uma aba revogada e nova tentativa após falha na exclusão do perfil seguida de reabertura. O comando `npm run seed:demo` provisiona profissionais sintéticos. Os testes de migração usam dublês do PostgreSQL. A execução de `migrate` e `seed:demo` em PostgreSQL real está pendente.
+
+```mermaid
+sequenceDiagram
+    actor P as Profissional
+    participant U as PWA ou portal
+    participant I as API de identidade
+    participant R as PostgreSQL identity
+    participant C as API clínica
+
+    P->>U: Informa registro e senha
+    U->>I: POST /auth/login
+    I->>R: Busca registro, hash, situação e papéis
+    R-->>I: Profissional e papéis
+    I->>I: Normaliza registro e verifica scrypt
+    alt Conta ativa e senha válida
+        I-->>U: JWT assinado, audiência e escopos
+        U->>C: Usa sessão nas rotas autorizadas
+        C-->>U: Confirma autorização
+        U-->>P: Exibe sessão ativa
+    else Credencial inválida ou conta inativa
+        I-->>U: 401 invalid_credentials
+        U-->>P: Informa falha sem revelar qual campo divergiu
+    end
+```
+
 ## UC-03 · Cadastrar pessoa provisória offline
 
 - **Ator.** Socorrista no cliente de campo.
-- **Precondição.** A PWA foi aberta com conexão e o service worker já preparou a interface para uso offline.
+- **Precondição.** O profissional entrou com conexão e o service worker já preparou a interface para uso offline.
 - **Fluxo principal.** O socorrista informa um nome declarado ou deixa o campo vazio e salva. O IndexedDB grava o cadastro e a operação pendente na mesma transação. Após recarregar sem rede, a lista mostra o cadastro salvo e o envio pendente.
 - **Exceções verificadas.** Se a preparação offline falhar na primeira abertura, a interface informa o erro e mantém o formulário bloqueado. Se a gravação da operação falhar, a transação desfaz a criação da pessoa.
 - **Evidência.** Executar `node scripts/check-tests.mjs` na raiz. No [emulador Android](../DOCKER.md#pwa-no-emulador-android), abrir o build uma vez, desativar a rede e criar um cadastro com nome e outro sem nome. Recarregar sem acesso ao servidor e conferir os dois cadastros pendentes. O cenário foi exercitado no Chrome de um AVD Pixel 8a configurado com 800 px de largura para o teste.
@@ -49,7 +82,7 @@ sequenceDiagram
 - **Ator.** Socorrista no cliente de campo.
 - **Precondições.** Há cadastro pendente no IndexedDB e o profissional tem sessão válida.
 - **Fluxo principal.** A PWA envia a operação estável à API. A API confirma pessoa, recibo idempotente e auditoria na mesma transação. A PWA remove a operação e marca a pessoa sincronizada somente após receber a confirmação.
-- **Exceções verificadas.** Após perda da resposta, reenvia a mesma operação e recebe o mesmo recibo sem duplicar cadastro. Sem sessão, a pendência permanece. Conflito retorna `409` e falha de gravação da auditoria reverte a transação clínica.
+- **Exceções verificadas.** Após perda da resposta, reenvia a mesma operação e recebe o mesmo recibo sem duplicar cadastro. Sem sessão, a pendência permanece. Quando ainda há dependências pendentes, a sincronização informa que há operações aguardando confirmação. Conflito retorna `409` e falha de gravação da auditoria reverte a transação clínica.
 - **Evidência.** `node scripts/check-tests.mjs`; `node scripts/check-delivery.mjs`; execução integrada com PostgreSQL local e Chrome: repetição após resposta perdida manteve uma pessoa e um recibo, credencial ausente foi recusada, conflito retornou `409` e falha de auditoria reverteu a escrita.
 
 ```mermaid

@@ -154,12 +154,15 @@ As referências no IndexedDB são verificadas pelo repositório local.
 | `encounters` | `id` | Atendimento e versão confirmada. Índice por `medicalRecordId` e data. |
 | `assessments`, `triageAssessments`, `medicationAdministrations` | `id` | Controles da ficha. Índice por `encounterId` e instante do registro. |
 | `medications` | `id` | Catálogo recebido para consulta offline. |
-| `outbox` | `operationId` | Tipo, recurso, ação, payload, revisão confirmada de base ou operação anterior, dependências, posição local, criado em, tentativas e estado. Índices por estado e ordem e por recurso. |
+| `fieldProfile` | `active` | ID do profissional, nome de exibição, UUID da ativação local e estado de remoção pendente. |
+| `outbox` | `operationId` | Tipo, recurso, ação, payload, ID do profissional local (nulo para operações antigas sem vínculo), revisão confirmada de base ou operação anterior, dependências, posição local, criado em, tentativas e estado. Índices por estado e ordem e por recurso. |
 | `syncConflicts` | `operationId` | Versões de base e confirmada, referência de conflito e estado pendente da edição local. |
 | `offlineAuditOutbox` | `clientEventId` | Ação, recurso, instante de ocorrência, vínculo local com o autor e estado de envio. |
 | `syncState` | `key` | Identidade do dispositivo, perfil de sincronização e última atualização do catálogo. |
 
 O repositório valida referências entre stores e controla a versão do schema. A transação de alteração cobre o registro, a outbox e os eventos locais associados. A atualização do cliente preserva as pendências de versões anteriores do banco.
+
+O `localStorage` mantém o UUID estável do dispositivo e, durante um logout pendente, uma marca de revogação por ativação. A versão 4 do IndexedDB acrescenta `fieldProfile` e preserva os registros e a fila. Senha e JWT permanecem em memória. O perfil ativo permite retomar a leitura e a gravação dos próprios cadastros e registros clínicos após reabrir sem rede. A mesma transação verifica a ativação do perfil, grava o registro e vincula a operação ao ID do profissional. Operações legadas sem autoria ficam preservadas e bloqueadas. Cadastros, prontuários, atendimentos e registros clínicos antigos confirmados sem autoria local ficam disponíveis em modo somente leitura para o perfil ativo. A sincronização exige autenticação do mesmo profissional, verifica a ativação antes de cada envio e volta a verificá-la na transação que confirma o recibo. Encerrar a sessão invalida a ativação antes de removê-la e bloqueia o trabalho clínico. Se a remoção falhar, uma reabertura mantém o bloqueio e oferece nova tentativa. As outras abas também conferem a ativação ao recuperar o foco. As pendências permanecem para o próximo login do profissional responsável.
 
 A versão 2 do IndexedDB adiciona o índice `resourceId` à `outbox` e preserva as pessoas e as operações da versão 1. A edição pendente pode referenciar `previousOperationId`. Ao gravar um recibo, a PWA usa a versão confirmada para preencher a base da próxima edição, na mesma transação que retira a operação anterior da fila.
 

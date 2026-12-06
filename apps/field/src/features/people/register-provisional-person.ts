@@ -1,9 +1,12 @@
 import { writePersonCreation, type PendingPersonCreation, type ProvisionalPerson } from '../../storage/field-database.ts'
+import type { FieldProfile } from '../../storage/field-profile.ts'
 
 export async function registerProvisionalPerson(
   database: IDBDatabase,
-  { declaredName }: { declaredName?: string } = {},
+  { declaredName }: { declaredName?: string },
+  profile: FieldProfile,
 ): Promise<ProvisionalPerson> {
+  const { professionalId } = profile
   const person: ProvisionalPerson = {
     id: crypto.randomUUID(),
     identificationStatus: 'pending',
@@ -11,6 +14,7 @@ export async function registerProvisionalPerson(
     confirmedVersion: null,
     syncStatus: 'pending',
     createdAt: new Date().toISOString(),
+    professionalId,
   }
 
   const operation: PendingPersonCreation = {
@@ -26,8 +30,9 @@ export async function registerProvisionalPerson(
     baseVersion: null,
     status: 'pending',
     createdAt: person.createdAt,
+    professionalId,
   }
 
-  await writePersonCreation(database, person, operation)
+  await writePersonCreation(database, person, operation, profile)
   return person
 }

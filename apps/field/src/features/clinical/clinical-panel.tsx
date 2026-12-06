@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { readClinicalEntries, readMedicationCatalog, saveClinicalEntry, type CatalogMedication,
   type ClinicalEntry, type ClinicalFields, type ClinicalResource } from '../../storage/clinical-database.ts'
 import type { ProvisionalPerson } from '../../storage/field-database.ts'
+import type { FieldProfile } from '../../storage/field-profile.ts'
 import { assessmentFields, ClinicalEntryForms } from './clinical-entry-forms.tsx'
 
 type History = { record?: ClinicalEntry<'medical-record'>; encounters: ClinicalEntry<'encounter'>[]; medications: CatalogMedication[] }
@@ -13,12 +14,16 @@ const dateFormat = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeSt
 const formatInstant = (value: string) => `${dateFormat.format(new Date(value))} UTC`
 const syncLabel = (status: 'pending' | 'synced') => status === 'synced' ? 'Sincronizado' : 'Aguardando sincronização'
 
-export function ClinicalPanel({ database, person, syncRevision, close }: {
+export function ClinicalPanel({ database, person, syncRevision, close, profile }: {
   database: IDBDatabase
   person: ProvisionalPerson
+  profile: FieldProfile
   syncRevision: number
   close: () => void
 }) {
+  const { professionalId } = profile
+  const readOnly = !person.professionalId
+  const owner = readOnly ? null : professionalId
   const [history, setHistory] = useState<History>()
   const [details, setDetails] = useState<Details>()
   const [encounterId, setEncounterId] = useState('')
@@ -34,9 +39,9 @@ export function ClinicalPanel({ database, person, syncRevision, close }: {
     async function readHistory() {
       try {
         const [[record], medications] = await Promise.all([
-          readClinicalEntries(database, 'medical-record', person.id), readMedicationCatalog(database),
+          readClinicalEntries(database, 'medical-record', person.id, owner), readMedicationCatalog(database),
         ])
-        const encounters = record ? await readClinicalEntries(database, 'encounter', record.id) : []
+        const encounters = record ? await readClinicalEntries(database, 'encounter', record.id, owner) : []
         if (active) setHistory({ record, encounters, medications })
       } catch {
         if (active) setError('Não foi possível abrir o prontuário local.')
@@ -44,31 +49,31 @@ export function ClinicalPanel({ database, person, syncRevision, close }: {
     }
     void readHistory()
     return () => { active = false }
-  }, [database, person.id, revision, syncRevision])
+  }, [database, person.id, owner, revision, syncRevision])
 
   useEffect(() => {
     setDetails(undefined)
     if (!selectedId) return
     let active = true
     Promise.all([
-      readClinicalEntries(database, 'assessment', selectedId),
-      readClinicalEntries(database, 'triage-assessment', selectedId),
-      readClinicalEntries(database, 'medication-administration', selectedId),
+      readClinicalEntries(database, 'assessment', selectedId, owner),
+      readClinicalEntries(database, 'triage-assessment', selectedId, owner),
+      readClinicalEntries(database, 'medication-administration', selectedId, owner),
     ]).then(([assessments, triage, administrations]) => {
       if (active) setDetails({ assessments, triage, administrations })
     }).catch(() => {
       if (active) setError('Não foi possível consultar os registros do atendimento.')
     })
     return () => { active = false }
-  }, [database, selectedId, revision, syncRevision])
+  }, [database, selectedId, owner, revision, syncRevision])
 
   async function save<K extends ClinicalResource>(resource: K, fields: ClinicalFields[K]): Promise<boolean> {
-    if (saving) return false
+    if (saving || readOnly) return false
     setSaving(true)
     setSaved(false)
     setError('')
     try {
-      const created = await saveClinicalEntry(database, resource, fields)
+      const created = await saveClinicalEntry(database, resource, fields, profile)
       if (resource === 'encounter') setEncounterId(created.id)
       setRevision((previous) => previous + 1)
       setSaved(true)
@@ -95,20 +100,21 @@ export function ClinicalPanel({ database, person, syncRevision, close }: {
         <h2 id="record-heading">Prontuário de {person.fullName ?? 'pessoa não identificada'}</h2>
         <button type="button" className="secondary-button" onClick={close}>Fechar prontuário</button>
       </div>
+      {readOnly && <p className="muted">Somente leitura · prontuário antigo sem autoria local</p>}
       <div role="status" className="confirmation">{saved ? 'Registro salvo no dispositivo.' : ''}</div>
       {error && <p role="alert" className="error">{error}</p>}
       {!history && !error && <p className="muted">Carregando prontuário…</p>}
-      {history && !history.record && (
+      {history && !history.record && (readOnly ? <p>Nenhum prontuário antigo confirmado neste tablet.</p> : (
         <button type="button" disabled={saving} onClick={() => void save('medical-record', { personId: person.id })}>Criar prontuário</button>
-      )}
+      ))}
       {history?.record && (
         <>
           <p className="muted">{syncLabel(history.record.syncStatus)}</p>
-          <form onSubmit={createEncounter} aria-labelledby="new-encounter-heading">
+          {!readOnly && <form onSubmit={createEncounter} aria-labelledby="new-encounter-heading">
             <h3 id="new-encounter-heading">Registrar atendimento</h3>
             <label className="field">Observações do atendimento (opcional)<textarea name="notes" rows={2} /></label>
             <button disabled={saving}>Salvar atendimento</button>
-          </form>
+          </form>}
           {history.encounters.length > 0 && (
             <label className="field">Atendimentos locais
               <select value={selectedId} onChange={(event) => setEncounterId(event.target.value)}>
@@ -122,7 +128,7 @@ export function ClinicalPanel({ database, person, syncRevision, close }: {
         <>
           <p>{encounter.notes || 'Atendimento local'}</p>
           <p className="muted">{formatInstant(encounter.occurredAt)} · {syncLabel(encounter.syncStatus)}</p>
-          <ClinicalEntryForms key={encounter.id} encounterId={encounter.id} medications={history.medications} saving={saving} save={save} showError={setError} />
+          {!readOnly && <ClinicalEntryForms key={encounter.id} encounterId={encounter.id} medications={history.medications} saving={saving} save={save} showError={setError} />}
           {details && (
             <section aria-labelledby="clinical-history-heading">
               <h3 id="clinical-history-heading">Registros deste atendimento</h3>

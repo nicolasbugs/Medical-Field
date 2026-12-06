@@ -1,4 +1,5 @@
-import { committedWrite, readRequest } from './indexed-db.ts'
+import { readRequest } from './indexed-db.ts'
+import { writeAsActiveProfile, type FieldProfile } from './field-profile.ts'
 
 export type ClinicalFields = {
   'medical-record': { personId: string }
@@ -17,6 +18,7 @@ export type ClinicalEntry<K extends ClinicalResource> = ClinicalFields[K] & {
   createdAt: string
   confirmedVersion: number | null
   syncStatus: 'pending' | 'synced'
+  professionalId?: string
 }
 
 export type PendingClinicalCreation = {
@@ -29,6 +31,7 @@ export type PendingClinicalCreation = {
   status: 'pending'
   createdAt: string
   prerequisiteOperationId?: string
+  professionalId?: string | null
 }
 
 export type CatalogMedication = { id: string; code: string; name: string }
@@ -50,11 +53,14 @@ export function createClinicalStores(database: IDBDatabase) {
 }
 
 export async function readClinicalEntries<K extends ClinicalResource>(
-  database: IDBDatabase, resource: K, parentId: string,
+  database: IDBDatabase, resource: K, parentId: string, professionalId?: string | null,
 ): Promise<ClinicalEntry<K>[]> {
   const name = clinicalStores[resource].name
   const entries: ClinicalEntry<K>[] = await readRequest(database.transaction(name).objectStore(name).index('parentId').getAll(parentId))
-  return entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  return entries.filter((entry) => professionalId === null
+    ? !entry.professionalId && entry.syncStatus === 'synced' && typeof entry.confirmedVersion === 'number'
+    : professionalId === undefined || entry.professionalId === professionalId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export async function readMedicationCatalog(database: IDBDatabase): Promise<CatalogMedication[]> {
@@ -62,16 +68,17 @@ export async function readMedicationCatalog(database: IDBDatabase): Promise<Cata
   return medications.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
 }
 
-export function replaceMedicationCatalog(database: IDBDatabase, medications: CatalogMedication[]): Promise<void> {
-  return committedWrite(database, ['medications'], (transaction) => {
+export function replaceMedicationCatalog(database: IDBDatabase, medications: CatalogMedication[], profile: FieldProfile,
+  signal?: AbortSignal): Promise<void> {
+  return writeAsActiveProfile(database, ['medications'], profile, (transaction) => {
     const catalog = transaction.objectStore('medications')
     catalog.clear()
     medications.forEach((medication) => catalog.add(medication))
-  })
+  }, signal)
 }
 
 export async function saveClinicalEntry<K extends ClinicalResource>(
-  database: IDBDatabase, resource: K, fields: ClinicalFields[K],
+  database: IDBDatabase, resource: K, fields: ClinicalFields[K], profile: FieldProfile,
 ): Promise<ClinicalEntry<K>> {
   const { name, parent: parentStore } = clinicalStores[resource]
   const parentId = 'personId' in fields ? fields.personId
@@ -79,14 +86,16 @@ export async function saveClinicalEntry<K extends ClinicalResource>(
   const id = crypto.randomUUID()
   const operationId = crypto.randomUUID()
   const createdAt = new Date().toISOString()
-  const entry: ClinicalEntry<K> = { ...fields, id, createdAt, confirmedVersion: null, syncStatus: 'pending' }
-  await committedWrite(database, [name, parentStore, 'outbox'], (transaction) => {
+  const { professionalId } = profile
+  const entry: ClinicalEntry<K> = { ...fields, id, createdAt, confirmedVersion: null, syncStatus: 'pending', professionalId }
+  await writeAsActiveProfile(database, [name, parentStore, 'outbox'], profile, (transaction) => {
     const outbox = transaction.objectStore('outbox')
     function save(prerequisiteOperationId?: string) {
       const operation: PendingClinicalCreation = {
         operationId, resourceType: resource, resourceId: id, action: 'create', payload: { ...fields, id },
         baseVersion: null, status: 'pending', createdAt,
         ...(prerequisiteOperationId ? { prerequisiteOperationId } : {}),
+        professionalId,
       }
       transaction.objectStore(name).add(entry)
       outbox.add(operation)
@@ -94,8 +103,8 @@ export async function saveClinicalEntry<K extends ClinicalResource>(
 
     const parent = transaction.objectStore(parentStore).get(parentId)
     parent.onsuccess = () => {
-      const saved: { confirmedVersion: number | null } | undefined = parent.result
-      if (!saved) {
+      const saved: { confirmedVersion: number | null; professionalId?: string } | undefined = parent.result
+      if (!saved || saved.professionalId !== professionalId) {
         transaction.abort()
         return
       }
@@ -115,13 +124,18 @@ export async function saveClinicalEntry<K extends ClinicalResource>(
   return entry
 }
 
-export function confirmClinicalEntry(database: IDBDatabase, operation: PendingClinicalCreation, version: number): Promise<void> {
+export function confirmClinicalEntry(database: IDBDatabase, operation: PendingClinicalCreation, version: number, profile: FieldProfile,
+  signal?: AbortSignal): Promise<void> {
   const { name } = clinicalStores[operation.resourceType]
-  return committedWrite(database, [name, 'outbox'], (transaction) => {
+  return writeAsActiveProfile(database, [name, 'outbox'], profile, (transaction) => {
     const outbox = transaction.objectStore('outbox')
     const queued = outbox.get(operation.operationId)
     queued.onsuccess = () => {
       if (!queued.result) return
+      if (queued.result.professionalId !== profile.professionalId) {
+        transaction.abort()
+        return
+      }
       const entries = transaction.objectStore(name)
       const entry = entries.get(operation.resourceId)
       entry.onsuccess = () => {
@@ -133,5 +147,5 @@ export function confirmClinicalEntry(database: IDBDatabase, operation: PendingCl
         outbox.delete(operation.operationId)
       }
     }
-  })
+  }, signal)
 }

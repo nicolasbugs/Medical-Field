@@ -26,7 +26,7 @@ it('lists confirmed encounters and requests a PDF with the session authorization
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:download'), revokeObjectURL: vi.fn() }))
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   root = createRoot(container)
-  await act(async () => root.render(<Portal apiUrl="http://localhost:8082" accessToken={token} />))
+  await act(async () => root.render(<Portal apiUrl="http://localhost:8082" accessToken={token} sessionProfessionalId="d901f67e-771d-4c78-b197-8c5dd42ad940" />))
   await vi.waitFor(() => expect(container.textContent).toContain('Pessoa Sintética'))
   await act(async () => container.querySelector<HTMLButtonElement>('.records-panel .secondary-button')!.click())
   expect(fetchMock).toHaveBeenCalledWith('http://localhost:8082/atendimentos/encounter-1/ficha.pdf',
@@ -40,7 +40,7 @@ it('requires recipient confirmation and submits the selected encounter with auth
   vi.stubGlobal('fetch', fetchMock)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   root = createRoot(container)
-  await act(async () => root.render(<Portal apiUrl="http://localhost:8082" accessToken={token} />))
+  await act(async () => root.render(<Portal apiUrl="http://localhost:8082" accessToken={token} sessionProfessionalId="d901f67e-771d-4c78-b197-8c5dd42ad940" />))
   await vi.waitFor(() => expect(container.textContent).toContain('Pessoa Sintética'))
   const recipient = container.querySelector<HTMLInputElement>('input[type="email"]')!
   const setNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
@@ -67,6 +67,9 @@ it('reuses the same idempotency key after a pending response and page reload', a
     items[0],
   ]
   const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    if (String(input) === '/api/identity/auth/login') {
+      return Response.json({ accessToken: token, expiresIn: 28_800, displayName: 'Operador Sintético', professionalId: 'd901f67e-771d-4c78-b197-8c5dd42ad940' })
+    }
     if (String(input).endsWith('/atendimentos')) return Response.json(recoveredItems)
     sends += 1
     return Response.json({ id: 'delivery-1', encounterId: 'encounter-1', status: 'pending' },
@@ -75,7 +78,7 @@ it('reuses the same idempotency key after a pending response and page reload', a
   vi.stubGlobal('fetch', fetchMock)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   root = createRoot(container)
-  await act(async () => root.render(<Portal apiUrl="http://localhost:8082" accessToken={token} />))
+  await act(async () => root.render(<Portal apiUrl="http://localhost:8082" accessToken={token} sessionProfessionalId="d901f67e-771d-4c78-b197-8c5dd42ad940" />))
   await vi.waitFor(() => expect(container.textContent).toContain('Pessoa Sintética'))
   const select = container.querySelector<HTMLSelectElement>('#encounter-select')!
   const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
@@ -99,12 +102,18 @@ it('reuses the same idempotency key after a pending response and page reload', a
   container.replaceChildren()
   root = createRoot(container)
   await act(async () => root.render(<Portal apiUrl="http://localhost:8082" />))
-  const tokenInput = container.querySelector<HTMLInputElement>('#session-token')!
+  const loginForm = container.querySelector<HTMLFormElement>('form[aria-labelledby="login-heading"]')!
   await act(async () => {
-    setNativeValue.call(tokenInput, token)
-    tokenInput.dispatchEvent(new Event('input', { bubbles: true }))
+    const kind = loginForm.querySelector<HTMLSelectElement>('select[name="kind"]')!
+    setSelectValue.call(kind, 'crm')
+    kind.dispatchEvent(new Event('change', { bubbles: true }))
+    for (const [name, value] of [['issuer', 'Univates'], ['number', 'CRM-001'], ['password', 'synthetic-password']]) {
+      const input = loginForm.querySelector<HTMLInputElement>(`input[name="${name}"]`)!
+      setNativeValue.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    loginForm.requestSubmit()
   })
-  await act(async () => container.querySelector<HTMLButtonElement>('.session-submit')!.click())
   await vi.waitFor(() => expect(container.textContent).toContain('Pessoa Sintética'))
   const reloadedRecipient = container.querySelector<HTMLInputElement>('input[type="email"]')!
   expect(reloadedRecipient.value).toBe('hospital@example.com')

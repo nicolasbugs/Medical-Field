@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react'
 
 import type { ProvisionalPerson } from '../../storage/field-database.ts'
+import type { FieldProfile } from '../../storage/field-profile.ts'
 import { editPersonIdentification, InvalidIdentificationError } from './edit-person-identification.ts'
 
-export function PersonIdentificationForm({ database, person, onSaved, onClose }: {
+export function PersonIdentificationForm({ database, person, onSaved, onClose, profile }: {
   database: IDBDatabase
   person: ProvisionalPerson
+  profile: FieldProfile
   onSaved: (person: ProvisionalPerson) => void
   onClose: () => void
 }) {
@@ -23,7 +25,7 @@ export function PersonIdentificationForm({ database, person, onSaved, onClose }:
       onSaved(await editPersonIdentification(database, person.id, {
         fullName: field('fullName'), birthDate: field('birthDate'),
         documentKind: field('documentKind'), documentNumber: field('documentNumber'),
-      }))
+      }, profile))
     } catch (error) {
       setError(error instanceof InvalidIdentificationError ? error.message : 'Não foi possível salvar a identificação.')
     } finally {

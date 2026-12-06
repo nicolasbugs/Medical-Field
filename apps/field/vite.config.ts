@@ -2,6 +2,14 @@ import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  server: {
+    proxy: {
+      '/api/identity': {
+        target: 'http://127.0.0.1:8083',
+        rewrite: (path) => path.replace(/^\/api\/identity/, ''),
+      },
+    },
+  },
   plugins: [VitePWA({
     injectRegister: null,
     manifest: {

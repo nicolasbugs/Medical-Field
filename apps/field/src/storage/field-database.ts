@@ -1,7 +1,7 @@
 import { createClinicalStores, type PendingClinicalCreation } from './clinical-database.ts'
-import { committedWrite } from './indexed-db.ts'
+import { fieldProfileStore, writeAsActiveProfile, type FieldProfile } from './field-profile.ts'
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 export type PersonIdentification = {
   identificationStatus: 'pending' | 'identified'
@@ -16,6 +16,7 @@ export type ProvisionalPerson = PersonIdentification & {
   confirmedVersion: number | null
   syncStatus: 'pending' | 'synced'
   createdAt: string
+  professionalId?: string
 }
 
 export type PendingPersonCreation = {
@@ -27,6 +28,7 @@ export type PendingPersonCreation = {
   baseVersion: null
   status: 'pending'
   createdAt: string
+  professionalId?: string | null
 }
 
 type PendingIdentificationUpdate = Omit<PendingPersonCreation, 'action' | 'payload' | 'baseVersion'> & {
@@ -58,33 +60,33 @@ export function openFieldDatabase(name: string): Promise<IDBDatabase> {
         request.transaction!.objectStore('outbox').createIndex('resourceId', 'resourceId')
       }
       if (event.oldVersion < 3) createClinicalStores(request.result)
+      if (event.oldVersion < 4) request.result.createObjectStore(fieldProfileStore)
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
 }
 
-export function readPeople(database: IDBDatabase): Promise<ProvisionalPerson[]> {
+export function readPeople(database: IDBDatabase, professionalId?: string): Promise<ProvisionalPerson[]> {
   return new Promise((resolve, reject) => {
     const request = database.transaction('people').objectStore('people').getAll()
     request.onsuccess = () => {
       const people: ProvisionalPerson[] = request.result
-      resolve(people.sort((first, second) => second.createdAt.localeCompare(first.createdAt)))
+      resolve(people.filter((person) => professionalId === undefined || person.professionalId === professionalId ||
+        (!person.professionalId && person.syncStatus === 'synced' && typeof person.confirmedVersion === 'number'))
+        .sort((first, second) => second.createdAt.localeCompare(first.createdAt)))
     }
     request.onerror = () => reject(request.error)
   })
-}
-
-function writePeopleAndOutbox(database: IDBDatabase, write: (transaction: IDBTransaction) => void): Promise<void> {
-  return committedWrite(database, ['people', 'outbox'], write)
 }
 
 export function writePersonCreation(
   database: IDBDatabase,
   person: ProvisionalPerson,
   operation: PendingPersonCreation,
+  profile: FieldProfile,
 ): Promise<void> {
-  return writePeopleAndOutbox(database, (transaction) => {
+  return writeAsActiveProfile(database, ['people', 'outbox'], profile, (transaction) => {
     transaction.objectStore('people').add(person)
     transaction.objectStore('outbox').add(operation)
   })
@@ -92,15 +94,16 @@ export function writePersonCreation(
 
 export async function writePersonIdentification(
   database: IDBDatabase, id: string, identification: PersonIdentification, operationId: string, createdAt: string,
+  profile: FieldProfile,
 ): Promise<ProvisionalPerson> {
   let updated: ProvisionalPerson | undefined
-  await writePeopleAndOutbox(database, (transaction) => {
+  await writeAsActiveProfile(database, ['people', 'outbox'], profile, (transaction) => {
     const people = transaction.objectStore('people')
     const outbox = transaction.objectStore('outbox')
     const person = people.get(id)
     person.onsuccess = () => {
       const saved: ProvisionalPerson | undefined = person.result
-      if (!saved) {
+      if (!saved || saved.professionalId !== profile.professionalId) {
         transaction.abort()
         return
       }
@@ -117,6 +120,7 @@ export async function writePersonIdentification(
           operationId, resourceId: id, resourceType: 'person', action: 'update-identification',
           payload: { id, ...identification }, baseVersion: predecessor ? null : saved.confirmedVersion,
           status: 'pending', createdAt,
+          professionalId: profile.professionalId,
           ...(predecessor ? { previousOperationId: predecessor.operationId } : {}),
         }
         updated = { ...saved, ...identification, syncStatus: 'pending' }
@@ -147,15 +151,24 @@ export function readReadyOperations(database: IDBDatabase): Promise<PendingOpera
   })
 }
 
-export function confirmPersonOperation(database: IDBDatabase, receipt: PersonCreationReceipt): Promise<void> {
-  return writePeopleAndOutbox(database, (transaction) => {
+export function readAllPendingOperations(database: IDBDatabase): Promise<PendingOperation[]> {
+  return new Promise((resolve, reject) => {
+    const request = database.transaction('outbox').objectStore('outbox').getAll()
+    request.onsuccess = () => resolve(request.result as PendingOperation[])
+    request.onerror = () => reject(request.error)
+  })
+}
+
+export function confirmPersonOperation(database: IDBDatabase, receipt: PersonCreationReceipt, profile: FieldProfile,
+  signal?: AbortSignal): Promise<void> {
+  return writeAsActiveProfile(database, ['people', 'outbox'], profile, (transaction) => {
     const outbox = transaction.objectStore('outbox')
     const people = transaction.objectStore('people')
     const operation = outbox.get(receipt.operationId)
     operation.onsuccess = () => {
       const pending: PendingPersonOperation | undefined = operation.result
       if (!pending) return
-      if (pending.resourceId !== receipt.resourceId) {
+      if (pending.resourceId !== receipt.resourceId || pending.professionalId !== profile.professionalId) {
         transaction.abort()
         return
       }
@@ -180,5 +193,5 @@ export function confirmPersonOperation(database: IDBDatabase, receipt: PersonCre
         }
       }
     }
-  })
+  }, signal)
 }
